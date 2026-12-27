@@ -8,7 +8,8 @@ describe('device dashboard preview', () => {
 
     expect(markup).toContain('Device monitoring is not available yet.')
     expect(markup).toContain('All values below are unavailable, not live readings.')
-    expect(markup).toContain('There are no live device queries yet.')
+    expect(markup).toContain('Administrators can explicitly test read-only')
+    expect(markup).toContain('There are no live monitoring readings yet.')
     expect(markup).not.toContain('Example UPS')
     expect(markup).not.toContain('Example PDU')
   })

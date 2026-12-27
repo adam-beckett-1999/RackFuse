@@ -10,11 +10,11 @@ export default function Dashboard() {
         <span className="badge">Design preview</span>
       </div>
       <div className="notice">
-        <strong>Device monitoring is not available yet.</strong> RackFuse cannot discover, connect to, or
-        query physical devices in this version. All values below are unavailable, not live readings.
+        <strong>Device monitoring is not available yet.</strong> Administrators can explicitly test read-only
+        SNMP identity access, but discovery and monitoring are not implemented. All values below are unavailable, not live readings.
       </div>
       <div className="stats" aria-label="Planned fleet statistics">
-        <section><span>Connected devices</span><strong>—</strong><small>Device integration not available</small></section>
+        <section><span>Connected devices</span><strong>—</strong><small>Monitoring not available</small></section>
         <section><span>Power consumption</span><strong>—</strong><small>Requires supported power readings</small></section>
         <section><span>Active alarms</span><strong>—</strong><small>Alarm monitoring not available</small></section>
       </div>
@@ -29,8 +29,8 @@ export default function Dashboard() {
           </table>
         </div>
         <div className="inventory-empty">
-          <h3>Device integration is coming later</h3>
-          <p>Once supported, devices and their latest readings will appear here. There are no live device queries yet.</p>
+          <h3>Device monitoring is coming later</h3>
+          <p>Once supported, devices and their latest readings will appear here. There are no live monitoring readings yet.</p>
         </div>
       </section>
       <section className="panel device-details">
