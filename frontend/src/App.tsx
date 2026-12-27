@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { filterDevices, type Device } from './devices'
+import Dashboard from './Dashboard'
 import './App.css'
 
 type User = { id: number; username: string; role: 'admin' | 'viewer'; has_password: boolean }
@@ -46,12 +46,6 @@ const emptyDeviceForm: DeviceForm = {
   id: null, name: '', host: '', port: '161', kind: 'pdu', model: '', snmp_version: 'v2c', community: '',
 }
 
-async function loadDevices(signal?: AbortSignal): Promise<Device[]> {
-  const response = await fetch('/api/simulator/devices', { signal })
-  if (!response.ok) throw new Error('Unable to load simulated inventory')
-  return response.json() as Promise<Device[]>
-}
-
 async function loadManagedDevices(signal?: AbortSignal): Promise<ManagedDevice[]> {
   const response = await fetch('/api/devices', { signal })
   if (!response.ok) throw new Error('Unable to load managed devices')
@@ -65,13 +59,11 @@ async function loadDeviceAudit(signal?: AbortSignal): Promise<DeviceAuditEvent[]
 }
 
 function App() {
-  const [devices, setDevices] = useState<Device[]>([])
   const [managedDevices, setManagedDevices] = useState<ManagedDevice[]>([])
   const [deviceEvents, setDeviceEvents] = useState<DeviceAuditEvent[]>([])
   const [deviceForm, setDeviceForm] = useState<DeviceForm>(emptyDeviceForm)
   const [deviceMessage, setDeviceMessage] = useState('')
   const [deviceError, setDeviceError] = useState('')
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [authStatus, setAuthStatus] = useState<AuthStatus>('loading')
   const [authError, setAuthError] = useState('')
   const [oidc, setOidc] = useState<OidcStatus>({ enabled: false, linked: false })
@@ -100,7 +92,6 @@ function App() {
   const [updatedPassword, setUpdatedPassword] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [query, setQuery] = useState('')
   const [dark, setDark] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
 
@@ -167,9 +158,6 @@ function App() {
 
         const currentUser = (await meResponse.json()) as User
         setUser(currentUser)
-        const inventory = await loadDevices(controller.signal)
-        setDevices(inventory)
-        setStatus('ready')
         if (currentUser.role === 'admin') {
           const usersResponse = await fetch('/api/auth/users', { signal: controller.signal })
           if (!usersResponse.ok) throw new Error('Unable to load local accounts')
@@ -181,7 +169,6 @@ function App() {
         setAuthStatus('ready')
       } catch {
         if (!controller.signal.aborted) {
-          setStatus('error')
           setAuthStatus('error')
         }
       }
@@ -216,10 +203,6 @@ function App() {
       else setOidcError('OIDC is unavailable. Check the provider configuration.')
       setPassword('')
       setAuthStatus('ready')
-      setStatus('loading')
-      const inventory = await loadDevices()
-      setDevices(inventory)
-      setStatus('ready')
       if (result.user.role === 'admin') {
         await loadUsers(result.csrf_token)
         await loadOidcSettings()
@@ -228,7 +211,6 @@ function App() {
       }
       setAuthStatus('ready')
     } catch {
-      setStatus('error')
       setAuthError('Unable to contact the RackFuse API.')
     }
   }
@@ -242,7 +224,6 @@ function App() {
       })
       if (!response.ok) throw new Error('Unable to sign out')
       setUser(null)
-      setDevices([])
       setManagedDevices([])
       setDeviceEvents([])
       setDeviceForm(emptyDeviceForm)
@@ -509,8 +490,6 @@ function App() {
     }
   }
 
-  const filtered = filterDevices(devices, query)
-
   if (authStatus === 'loading') {
     return <main className="auth-page"><p role="status">Loading RackFuse…</p></main>
   }
@@ -561,7 +540,7 @@ function App() {
         </button>
         {!collapsed && <nav aria-label="Main navigation">
           <a className={!settings ? 'nav-active' : ''} href="#overview">Overview</a>
-          <a href="#inventory">Simulated inventory</a>
+          <a href="#inventory">Device inventory</a>
           {user.role === 'admin' && <a href="#managed-devices">Connected devices</a>}
           <a className={settings ? 'nav-active' : ''} href="#settings">Settings</a>
           <span>Alarms &amp; events <small>Planned</small></span>
@@ -578,28 +557,8 @@ function App() {
         </header>
         <div className="content">
           {!settings && <>
-          <div className="heading">
-            <div><p className="eyebrow">DEVELOPMENT ENVIRONMENT</p><h1>Fleet overview</h1><p>Explore the application foundation with example devices.</p></div>
-            <span className="badge">Simulation only</span>
-          </div>
           {authError && <p className="form-error" role="alert">{authError}</p>}
-          <div className="notice"><strong>Read-only device connections.</strong> SNMP tests query standard identity objects only; device monitoring and control are not implemented.</div>
-          <div className="stats">
-            <section><span>Example devices</span><strong>{status === 'ready' ? devices.length : '—'}</strong><small>Simulated inventory</small></section>
-            <section><span>Configured devices</span><strong>{user.role === 'admin' ? managedDevices.length : '—'}</strong><small>Admin managed</small></section>
-            <section><span>Active alarms</span><strong>—</strong><small>Not available yet</small></section>
-          </div>
-          <section className="panel" id="inventory">
-            <div className="panel-heading"><div><h2>Simulated inventory</h2><p>Example data for development and testing.</p></div>
-              <label>Search <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search examples" /></label>
-            </div>
-            {status === 'loading' && <p className="message" role="status">Loading simulated devices…</p>}
-            {status === 'error' && <p className="message" role="alert">Unable to load simulated devices. Check that the API is running.</p>}
-            {status === 'ready' && (filtered.length === 0 ? <p className="message">No matching example devices.</p> :
-              <div className="table-wrap"><table><thead><tr><th>Name</th><th>Type</th><th>Manufacturer</th><th>Model</th><th>Source</th></tr></thead>
-                <tbody>{filtered.map((device) => <tr key={device.id}><td>{device.name}</td><td>{device.kind.toUpperCase()}</td><td>{device.manufacturer}</td><td>{device.model}</td><td><span className="source">Simulated</span></td></tr>)}</tbody>
-              </table></div>)}
-          </section>
+          <Dashboard />
           {user.role === 'admin' && <section className="panel account-panel" id="managed-devices">
             <div className="panel-heading"><div><h2>Connected devices</h2>
               <p>SNMPv1/v2c read-only identity checks; status shows the last test, not a live connection. No device controls or automatic discovery.</p></div></div>

@@ -6,7 +6,7 @@ RackFuse is an open-source, self-hosted infrastructure power management controll
 
 ## Status
 
-This is an early Phase 1 foundation, **not production-ready**. Local account authentication, server-side sessions, and basic administrator/viewer roles are implemented. Administrators can configure SNMPv1/v2c endpoints and explicitly test read-only access to the standard SNMP system identity objects; no APC-specific monitoring, discovery, polling, or device control is implemented. Physical-device compatibility has not been verified. The Compose setup disables the Secure cookie attribute for local HTTP only; use HTTPS and secure cookies before any non-local deployment. Do not expose this development environment to untrusted networks or connect it to real devices without first reviewing the security guidance.
+This is an early Phase 1 foundation, **not production-ready**. The device dashboard is a design preview with unavailable values, not simulated inventory; a separate simulated inventory API remains for development. Local account authentication, server-side sessions, and basic administrator/viewer roles are implemented. Administrators can configure SNMPv1/v2c endpoints and explicitly test read-only access to standard SNMP system identity objects; no APC-specific monitoring, discovery, polling, or device control is implemented. Model detection and physical-device compatibility have not been established. The Compose setup disables the Secure cookie attribute for local HTTP only; use HTTPS and secure cookies before any non-local deployment. Do not expose this development environment to untrusted networks or connect it to real devices without first reviewing the security guidance.
 
 ## Development setup
 
