@@ -6,7 +6,7 @@ RackFuse is an open-source, self-hosted infrastructure power management controll
 
 ## Status
 
-This is an early Phase 1 foundation, **not production-ready**. The interface and API display only clearly labelled simulated devices. Local account authentication, server-side sessions, and basic administrator/viewer roles are implemented, but there is no physical-device communication, discovery, adoption, polling, outlet control, or device credential storage. The Compose setup disables the Secure cookie attribute for local HTTP only; use HTTPS and secure cookies before any non-local deployment. Do not expose this development environment to untrusted networks or connect it to real devices. APC NMC1/NMC2/NMC3 compatibility has not been tested or established.
+This is an early Phase 1 foundation, **not production-ready**. The interface shows a device dashboard design preview with unavailable values; it does not display simulated inventory. A separate simulated inventory API remains for development. Local account authentication, server-side sessions, and basic administrator/viewer roles are implemented, but there is no physical-device communication, discovery, adoption, polling, outlet control, or device credential storage. A future integration is intended to identify the model from a device query rather than user input; model detection is not implemented. The Compose setup disables the Secure cookie attribute for local HTTP only; use HTTPS and secure cookies before any non-local deployment. Do not expose this development environment to untrusted networks or connect it to real devices. APC NMC1/NMC2/NMC3 compatibility has not been tested or established.
 
 ## Development setup
 

@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-The React/Vite development UI calls the FastAPI REST API through a same-origin development proxy. FastAPI exposes health, local authentication, account administration, and simulated inventory endpoints. The manufacturer-independent driver protocol and its simulator are separate from HTTP routing. SQLite and Alembic persist local users and opaque server-side sessions; the initial inventory table is not yet connected to the simulated API. Compose stores the SQLite database in a persistent volume.
+The React/Vite development UI calls the FastAPI REST API through a same-origin development proxy. Its device dashboard is a design preview with unavailable values, not live or simulated inventory. FastAPI exposes health, local authentication, account administration, and a separate simulated inventory endpoint for development. The manufacturer-independent driver protocol and its simulator are separate from HTTP routing. SQLite and Alembic persist local users and opaque server-side sessions; the initial inventory table is not yet connected to the simulated API. Compose stores the SQLite database in a persistent volume.
 
 Passwords are stored as salted scrypt hashes. Session tokens are random, stored only as hashes, and delivered in HttpOnly, SameSite=Strict cookies. Mutating authentication operations require a double-submit CSRF token. Sessions expire after 12 hours; login attempts are rate limited per client address in-process. The Compose development setup disables Secure cookies for localhost HTTP; deployments must use HTTPS and retain Secure cookies. The in-process login limit is not a substitute for reverse-proxy rate limiting in a multi-worker deployment.
 
@@ -12,7 +12,7 @@ For domain-root reverse proxies, the backend processes forwarded client IP and s
 
 ## Intended direction
 
-Application services will coordinate drivers, persistence, and authorisation independently of API endpoints. Asynchronous workers will poll devices with configurable intervals, timeouts, and safe retry policies; WebSockets will provide live updates. Profiles may describe verified device identities and OIDs in YAML, while each driver reports detected capabilities. APC implementation will use the PowerNet MIB and must verify actual NMC/model support; other manufacturers can implement the same interface.
+Application services will coordinate drivers, persistence, and authorisation independently of API endpoints. Asynchronous workers will poll devices with configurable intervals, timeouts, and safe retry policies; WebSockets will provide live updates. Integrations should identify manufacturer and model through device queries rather than user-entered model information, and report unknown when identification is unavailable. Profiles may describe verified device identities and OIDs in YAML, while each driver reports detected capabilities. APC implementation will use the PowerNet MIB and must verify actual NMC/model support; other manufacturers can implement the same interface.
 
 Administrator recovery and account lifecycle management, encryption of device credentials with externally managed keys, and secret-safe logs remain prerequisites for real device management. Discovery must never perform writes. Control operations require explicit authorisation and confirmation, an audit trail, and state verification; ambiguous outcomes must be checked before any retry. The simulator contains no device secrets and cannot control equipment.
 
