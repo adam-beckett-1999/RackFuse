@@ -1,50 +1,79 @@
-export default function Dashboard() {
+import { formatDeviceTime, type ManagedDevice } from './devices'
+
+type Props = {
+  isAdmin: boolean
+  devices: ManagedDevice[]
+  deviceStatus: 'loading' | 'ready' | 'error'
+  onRetry: () => void
+}
+
+export default function Dashboard({ isAdmin, devices, deviceStatus, onRetry }: Props) {
+  const successful = devices.filter((device) => device.connection_status === 'connected').length
+  const failed = devices.filter((device) => device.connection_status === 'failed').length
+  const untested = devices.filter((device) => device.connection_status === 'untested').length
+
   return (
     <>
       <div className="heading">
         <div>
-          <p className="eyebrow">DEVICE MONITORING</p>
+          <p className="eyebrow">DEVICE INVENTORY</p>
           <h1>Fleet overview</h1>
-          <p>A view of your power infrastructure, ready for a future device integration.</p>
+          <p>Saved devices and the results of their most recent identity checks.</p>
         </div>
-        <span className="badge">Design preview</span>
       </div>
       <div className="notice">
-        <strong>Device monitoring is not available yet.</strong> Administrators can explicitly test read-only
-        SNMP identity access, but discovery and monitoring are not implemented. All values below are unavailable, not live readings.
+        <strong>These are not power readings.</strong> Identity checks run manually or through opt-in
+        polling; the results show the last check, not current device health. Power readings and alarms are not available.
       </div>
-      <div className="stats" aria-label="Planned fleet statistics">
-        <section><span>Connected devices</span><strong>—</strong><small>Monitoring not available</small></section>
-        <section><span>Power consumption</span><strong>—</strong><small>Requires supported power readings</small></section>
-        <section><span>Active alarms</span><strong>—</strong><small>Alarm monitoring not available</small></section>
-      </div>
-      <section className="panel" id="inventory">
-        <div className="panel-heading">
-          <div><h2>Device inventory</h2><p>A place for connected UPS and PDU information.</p></div>
-          <span className="preview-label">Planned</span>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th scope="col">Device</th><th scope="col">Type</th><th scope="col">Model</th><th scope="col">Status</th><th scope="col">Last updated</th></tr></thead>
-          </table>
-        </div>
-        <div className="inventory-empty">
-          <h3>Device monitoring is coming later</h3>
-          <p>Once supported, devices and their latest readings will appear here. There are no live monitoring readings yet.</p>
-        </div>
-      </section>
-      <section className="panel device-details">
-        <div>
-          <p className="eyebrow">PLANNED DEVICE DETAILS</p>
-          <h2>Information from the device</h2>
-          <p>Future integrations should detect the manufacturer and model from a device query rather than asking you to enter the model. If identification is unavailable, it will be shown as unknown.</p>
-        </div>
-        <div className="detail-grid">
-          <div><span>Manufacturer / model</span><strong>Unavailable</strong></div>
-          <div><span>Device status</span><strong>Unavailable</strong></div>
-          <div><span>Power / load</span><strong>Unavailable</strong></div>
-          <div><span>Last reading</span><strong>Unavailable</strong></div>
-        </div>
+      <section id="inventory">
+        {!isAdmin ? (
+          <div className="panel inventory-empty">
+            <h2>Device inventory is restricted</h2>
+            <p>Only administrators can view and manage saved device connections.</p>
+          </div>
+        ) : deviceStatus === 'loading' ? (
+          <p role="status">Loading device inventory...</p>
+        ) : deviceStatus === 'error' ? (
+          <div className="panel inventory-empty">
+            <p role="alert">Unable to load device inventory and activity.</p>
+            <button type="button" onClick={onRetry}>Retry</button>
+          </div>
+        ) : (
+          <>
+            <div className="stats" aria-label="Last identity check results">
+              <section><span>Successful checks</span><strong>{successful}</strong><small>Last check succeeded</small></section>
+              <section><span>Failed checks</span><strong>{failed}</strong><small>Last check failed</small></section>
+              <section><span>Not yet tested</span><strong>{untested}</strong><small>No current test result</small></section>
+            </div>
+            <section className="panel">
+              <div className="panel-heading">
+                <div><h2>Device inventory</h2><p>{devices.length} saved {devices.length === 1 ? 'device' : 'devices'}</p></div>
+                <a href="#managed-devices">Manage devices</a>
+              </div>
+              {devices.length === 0 ? (
+                <div className="inventory-empty">
+                  <h3>No devices configured</h3>
+                  <p>Add a device connection below, then explicitly test its identity.</p>
+                </div>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th scope="col">Device</th><th scope="col">Type</th><th scope="col">Model label</th><th scope="col">Last identity check</th><th scope="col">Tested at</th></tr></thead>
+                    <tbody>{devices.map((device) => (
+                      <tr key={device.id}>
+                        <td>{device.name}</td>
+                        <td>{device.kind.toUpperCase()}</td>
+                        <td>{device.model || 'Not specified'}</td>
+                        <td>{device.connection_status === 'connected' ? 'Succeeded' : device.connection_status === 'failed' ? 'Failed' : 'Not tested'}</td>
+                        <td>{device.last_test_at ? formatDeviceTime(device.last_test_at) : 'Not tested'}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </>
+        )}
       </section>
     </>
   )

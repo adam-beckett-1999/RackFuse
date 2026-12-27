@@ -1,4 +1,6 @@
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from typing import Annotated
 
 from fastapi import Depends, FastAPI
@@ -15,6 +17,7 @@ from app.devices import router as devices_router
 from app.drivers.base import Device, DeviceDriver
 from app.drivers.simulator import SimulatedDriver
 from app.models import User
+from app.polling import polling_loop
 from app.proxy import ForwardedHeadersMiddleware, configured_proxies, router as proxy_router
 
 
@@ -22,7 +25,20 @@ from app.proxy import ForwardedHeadersMiddleware, configured_proxies, router as 
 async def lifespan(app: FastAPI):
     with SessionLocal() as db:
         _, app.state.trusted_proxies = configured_proxies(db)
-    yield
+    task = asyncio.create_task(polling_loop(SessionLocal))
+    app.state.polling_task = task
+
+    def report_failure(completed: asyncio.Task) -> None:
+        if not completed.cancelled() and completed.exception() is not None:
+            logging.getLogger(__name__).error("Identity polling stopped unexpectedly")
+
+    task.add_done_callback(report_failure)
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(title="RackFuse", version="0.1.0", lifespan=lifespan)
