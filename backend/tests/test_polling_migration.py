@@ -18,9 +18,10 @@ def test_existing_devices_migrate_with_polling_disabled(tmp_path, monkeypatch):
     command.upgrade(config, "head")
     with engine.connect() as connection:
         assert connection.execute(text(
-            "SELECT name, polling_enabled, poll_interval_seconds, poll_revision, last_check_source "
+            "SELECT name, polling_enabled, poll_interval_seconds, poll_revision, last_check_source, "
+            "measurements_enabled, measurements_at, measurements_status, measurements "
             "FROM managed_devices"
-        )).one() == ("Existing", 0, 60, 0, None)
+        )).one() == ("Existing", 0, 60, 0, None, 0, None, None, None)
     command.downgrade(config, "0006")
     with engine.connect() as connection:
         assert connection.execute(text("SELECT name FROM managed_devices")).scalar_one() == "Existing"

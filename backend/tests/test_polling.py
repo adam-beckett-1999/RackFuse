@@ -54,6 +54,11 @@ async def test_polling_only_queries_enabled_due_devices_and_records_failures(ses
         return "Example", "1.3.6.1.4.1.318.1"
 
     monkeypatch.setattr("app.polling.identify_device", identify)
+
+    async def no_measurements(*_args):
+        pytest.fail("identity-only polling must not request measurements")
+
+    monkeypatch.setattr("app.polling.read_measurements", no_measurements)
     await poll_due_devices(sessions)
     assert calls == ["due", "failed"]
     with sessions() as db:
@@ -62,6 +67,72 @@ async def test_polling_only_queries_enabled_due_devices_and_records_failures(ses
         assert db.get(ManagedDevice, failed).connection_status == "failed"
         assert db.get(ManagedDevice, not_due).last_check_source is None
         assert db.get(ManagedDevice, disabled).last_check_source is None
+
+
+@pytest.mark.anyio
+async def test_measurements_are_persisted_only_with_separate_opt_in_and_cleared_on_failure(sessions, monkeypatch):
+    device_id = add_device(sessions, "device", True)
+    with sessions() as db:
+        db.get(ManagedDevice, device_id).measurements_enabled = True
+        db.commit()
+
+    async def identify(*_args):
+        return "Example", "1.3.6.1.4.1.318.1"
+
+    async def read(_host, _port, _version, _community, _kind, allowed):
+        assert allowed()
+        return {"agent_uptime_ticks": 1200, "warnings": []}
+
+    monkeypatch.setattr("app.polling.identify_device", identify)
+    monkeypatch.setattr("app.polling.read_measurements", read)
+    await poll_due_devices(sessions)
+    with sessions() as db:
+        device = db.get(ManagedDevice, device_id)
+        assert device.measurements == {"agent_uptime_ticks": 1200, "warnings": []}
+        assert device.measurements_status == "ok"
+        assert device.measurements_at is not None
+        device.last_test_at = None
+        db.commit()
+
+    async def fail(*_args):
+        raise SnmpConnectionError("test failure")
+
+    monkeypatch.setattr("app.polling.read_measurements", fail)
+    await poll_due_devices(sessions)
+    with sessions() as db:
+        device = db.get(ManagedDevice, device_id)
+        assert device.connection_status == "connected"
+        assert device.measurements_status == "failed"
+        assert device.measurements is None
+
+
+@pytest.mark.anyio
+async def test_measurements_are_discarded_when_consent_changes_in_flight(sessions, monkeypatch):
+    device_id = add_device(sessions, "device", True)
+    with sessions() as db:
+        db.get(ManagedDevice, device_id).measurements_enabled = True
+        db.commit()
+
+    async def identify(*_args):
+        return "Example", "1.3.6.1.4.1.318.1"
+
+    async def read(_host, _port, _version, _community, _kind, allowed):
+        assert allowed()
+        with sessions() as db:
+            device = db.get(ManagedDevice, device_id)
+            device.measurements_enabled = False
+            device.poll_revision += 1
+            db.commit()
+        assert not allowed()
+        return {"agent_uptime_ticks": 1200, "warnings": []}
+
+    monkeypatch.setattr("app.polling.identify_device", identify)
+    monkeypatch.setattr("app.polling.read_measurements", read)
+    await poll_due_devices(sessions)
+    with sessions() as db:
+        device = db.get(ManagedDevice, device_id)
+        assert device.measurements is None
+        assert device.last_test_at is None
 
 
 @pytest.mark.anyio
