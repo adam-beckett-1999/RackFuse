@@ -18,7 +18,7 @@ def get_database_url() -> URL:
         "POSTGRES_PASSWORD",
     )
     if any(os.environ.get(key) for key in postgres_keys):
-        raise RuntimeError("PostgreSQL configuration is no longer supported; migrate to SQLite first")
+        raise RuntimeError("Legacy POSTGRES_* settings are unsupported; remove them and configure SQLite")
     url = make_url(os.environ.get("DATABASE_URL") or "sqlite:///./rackfuse.db")
     if url.drivername != "sqlite":
         raise RuntimeError("DATABASE_URL must use SQLite")

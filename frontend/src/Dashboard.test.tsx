@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import Dashboard from './Dashboard'
+import DeviceConnectionForm from './DeviceConnectionForm'
 import Discovery from './Discovery'
 import PollingControls from './PollingControls'
-import { formatDeviceTime, type ManagedDevice } from './devices'
+import { formatDeviceTime, type DeviceForm, type ManagedDevice } from './devices'
 
 const device: ManagedDevice = {
   id: 1, name: 'Rack UPS', host: 'ups.example.test', port: 161, kind: 'ups',
@@ -71,12 +72,41 @@ describe('device overview', () => {
   })
 
   it('presents discovery and polling as explicit actions', () => {
-    const discovery = renderToStaticMarkup(<Discovery csrfToken="example" onSelect={() => {}} />)
+    const discovery = renderToStaticMarkup(<Discovery csrfToken="example" disabled={false} onSelect={() => {}} onStart={() => true} />)
     const polling = renderToStaticMarkup(<PollingControls device={device} busy={false} onSave={() => {}} />)
     expect(discovery).toContain('No subnet scanning or automatic adoption')
     expect(discovery).toContain('Read-only community string')
     expect(polling).toContain('Disabled')
     expect(polling).toContain('Enable polling')
     expect(polling).toContain('value="60"')
+  })
+
+  it('places discovered-device adoption in discovery without duplicating connection fields', () => {
+    const form: DeviceForm = {
+      id: null, name: '', host: '192.0.2.1', port: '161', kind: 'pdu', model: '',
+      snmp_version: 'v2c', community: '',
+    }
+    const adoption = <DeviceConnectionForm form={form} busy={false} onChange={() => {}} onSubmit={() => {}} onCancel={() => {}} />
+    const markup = renderToStaticMarkup(<Discovery csrfToken="example" disabled={false} onSelect={() => {}} onStart={() => true}>
+      {adoption}
+    </Discovery>)
+    expect(markup).toContain('Add discovered device')
+    expect(markup).toContain('192.0.2.1:161 (v2c)')
+    expect(markup).toContain('Re-enter the read-only community')
+    expect(markup).not.toContain('Host or IP address <input')
+    expect(markup).toContain('Cancel add')
+  })
+
+  it('keeps connection settings editable for existing devices', () => {
+    const form: DeviceForm = {
+      id: 1, name: 'Rack UPS', host: '192.0.2.1', port: '161', kind: 'ups', model: '',
+      snmp_version: 'v2c', community: '',
+    }
+    const markup = renderToStaticMarkup(<DeviceConnectionForm form={form} busy={false} onChange={() => {}} onSubmit={() => {}} onCancel={() => {}} />)
+    expect(markup).toContain('Edit device connection')
+    expect(markup).toContain('Host or IP address')
+    expect(markup).toContain('leave blank to keep current')
+    expect(markup).toContain('Save device changes')
+    expect(markup).toContain('Cancel edit')
   })
 })

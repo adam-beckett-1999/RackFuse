@@ -390,7 +390,7 @@ def test_postgres_configuration_does_not_silently_use_sqlite(monkeypatch):
     for key in ("DATABASE_URL", "POSTGRES_PORT", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("POSTGRES_HOST", "db")
-    with pytest.raises(RuntimeError, match="migrate to SQLite"):
+    with pytest.raises(RuntimeError, match=r"POSTGRES_\* settings are unsupported"):
         get_database_url()
 
 
