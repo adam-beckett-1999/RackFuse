@@ -1,24 +1,82 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import Dashboard from './Dashboard'
+import Discovery from './Discovery'
+import PollingControls from './PollingControls'
+import { formatDeviceTime, type ManagedDevice } from './devices'
 
-describe('device dashboard preview', () => {
-  it('distinguishes unavailable data from live device readings', () => {
-    const markup = renderToStaticMarkup(<Dashboard />)
+const device: ManagedDevice = {
+  id: 1, name: 'Rack UPS', host: 'ups.example.test', port: 161, kind: 'ups',
+  model: null, snmp_version: 'v2c', credential_configured: true,
+  connection_status: 'connected', last_test_at: '2026-01-01T12:00:00Z',
+  sys_description: 'Identity', sys_object_id: '1.2.3',
+  apc_enterprise: false, polling_enabled: false, poll_interval_seconds: 60, last_check_source: 'manual',
+}
+const retry = () => {}
 
-    expect(markup).toContain('Device monitoring is not available yet.')
-    expect(markup).toContain('All values below are unavailable, not live readings.')
-    expect(markup).toContain('Administrators can explicitly test read-only')
-    expect(markup).toContain('There are no live monitoring readings yet.')
-    expect(markup).not.toContain('Example UPS')
-    expect(markup).not.toContain('Example PDU')
+describe('device overview', () => {
+  it('shows saved devices and last check outcomes without implying live monitoring', () => {
+    const markup = renderToStaticMarkup(<Dashboard isAdmin deviceStatus="ready" onRetry={retry} devices={[
+      device,
+      { ...device, id: 2, name: 'Rack PDU', kind: 'pdu', model: 'Label', connection_status: 'failed' },
+      { ...device, id: 3, name: 'Untested', connection_status: 'untested', last_test_at: null },
+    ]} />)
+
+    expect(markup).toContain('These are not power readings.')
+    expect(markup).toContain('3 saved devices')
+    expect(markup).toContain('Successful checks</span><strong>1</strong>')
+    expect(markup).toContain('Failed checks</span><strong>1</strong>')
+    expect(markup).toContain('Not yet tested</span><strong>1</strong>')
+    expect(markup).toContain('Rack UPS')
+    expect(markup).toContain('Rack PDU')
+    expect(markup).toContain('Not specified')
+    expect(markup).toContain('Model label')
+    expect(markup).toContain('Succeeded')
+    expect(markup).toContain('Failed')
+    expect(markup).toContain('Not tested')
   })
 
-  it('describes model detection without requesting a model', () => {
-    const markup = renderToStaticMarkup(<Dashboard />)
+  it('shows a useful empty state and no placeholder readings', () => {
+    const markup = renderToStaticMarkup(<Dashboard isAdmin deviceStatus="ready" onRetry={retry} devices={[]} />)
+    expect(markup).toContain('No devices configured')
+    expect(markup).toContain('href="#managed-devices"')
+    expect(markup).not.toContain('Design preview')
+    expect(markup).not.toContain('Unavailable')
+  })
 
-    expect(markup).toContain('detect the manufacturer and model from a device query')
-    expect(markup).toContain('shown as unknown')
-    expect(markup).not.toContain('<input')
+  it('does not present loading or errors as an empty inventory', () => {
+    const loading = renderToStaticMarkup(<Dashboard isAdmin deviceStatus="loading" onRetry={retry} devices={[]} />)
+    const error = renderToStaticMarkup(<Dashboard isAdmin deviceStatus="error" onRetry={retry} devices={[]} />)
+    expect(loading).toContain('Loading device inventory')
+    expect(error).toContain('Unable to load device inventory and activity')
+    expect(error).toContain('Retry')
+    expect(loading + error).not.toContain('No devices configured')
+  })
+
+  it('does not expose device details to viewers', () => {
+    const markup = renderToStaticMarkup(<Dashboard isAdmin={false} deviceStatus="ready" onRetry={retry} devices={[device]} />)
+    expect(markup).toContain('Device inventory is restricted')
+    expect(markup).not.toContain('Rack UPS')
+    expect(markup).not.toContain('Successful checks')
+  })
+
+  it('interprets SQLite timestamps without a timezone as UTC', () => {
+    vi.stubEnv('TZ', 'America/New_York')
+    try {
+      expect(formatDeviceTime('2026-01-01T12:00:00')).toBe(formatDeviceTime('2026-01-01T12:00:00Z'))
+      expect(formatDeviceTime('2026-01-01T12:00:00+02:00')).toBe(formatDeviceTime('2026-01-01T10:00:00Z'))
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('presents discovery and polling as explicit actions', () => {
+    const discovery = renderToStaticMarkup(<Discovery csrfToken="example" onSelect={() => {}} />)
+    const polling = renderToStaticMarkup(<PollingControls device={device} busy={false} onSave={() => {}} />)
+    expect(discovery).toContain('No subnet scanning or automatic adoption')
+    expect(discovery).toContain('Read-only community string')
+    expect(polling).toContain('Disabled')
+    expect(polling).toContain('Enable polling')
+    expect(polling).toContain('value="60"')
   })
 })

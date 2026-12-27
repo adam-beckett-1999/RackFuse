@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 from fastapi import FastAPI, Request
@@ -37,6 +39,11 @@ def client(monkeypatch):
     test_session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     app.state.test_session = test_session
     monkeypatch.setattr("app.main.SessionLocal", test_session)
+
+    async def idle_poller(_sessions):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("app.main.polling_loop", idle_poller)
 
     def override_get_db():
         with test_session() as session:
@@ -430,9 +437,11 @@ def create_managed_device(client):
 def test_device_management_is_admin_only(client):
     assert client.get("/api/devices").status_code == 401
     assert client.get("/api/devices/audit").status_code == 401
+    assert client.get("/api/devices/polling/status").status_code == 401
     create_account(role="viewer", username="viewer")
     login(client, username="viewer")
     assert client.get("/api/devices").status_code == 403
+    assert client.get("/api/devices/polling/status").status_code == 403
 
 
 def test_device_secrets_are_encrypted_and_never_returned(client):
@@ -587,3 +596,127 @@ def test_device_update_rotates_secret_and_delete_preserves_audit(client):
     assert history.status_code == 200
     assert history.json()[0]["action"] == "device.delete"
     assert history.json()[0]["actor_name"] == "admin"
+
+
+def test_discovery_requires_admin_csrf_confirmation_and_explicit_bounded_hosts(client, monkeypatch):
+    async def no_probe(*_args):
+        pytest.fail("unauthorized or invalid discovery must not send a request")
+
+    monkeypatch.setattr("app.devices.identify_device", no_probe)
+    payload = {
+        "hosts": ["192.0.2.1"], "port": 161, "snmp_version": "v2c",
+        "community": "example", "confirmed": True,
+    }
+    assert client.post("/api/devices/discover", json=payload).status_code in (401, 403)
+    create_account(role="viewer", username="viewer")
+    viewer_token = login(client, username="viewer").json()["csrf_token"]
+    assert client.post(
+        "/api/devices/discover", json=payload, headers={"X-CSRF-Token": viewer_token},
+    ).status_code == 403
+    create_account()
+    token = login(client).json()["csrf_token"]
+    assert client.post("/api/devices/discover", json=payload).status_code == 403
+    for hosts in (["192.0.2.0/24"], ["192.0.2.1"] * 2, ["192.0.2.1"] * 17):
+        assert client.post(
+            "/api/devices/discover", json={**payload, "hosts": hosts},
+            headers={"X-CSRF-Token": token},
+        ).status_code == 422
+    assert client.post(
+        "/api/devices/discover", json={**payload, "confirmed": False},
+        headers={"X-CSRF-Token": token},
+    ).status_code == 422
+
+
+def test_discovery_records_attempts_and_results_without_storing_credentials(client, monkeypatch):
+    create_account()
+    token = login(client).json()["csrf_token"]
+    calls = []
+
+    async def identify(host, port, version, community):
+        calls.append((host, port, version, community))
+        if host == "192.0.2.2":
+            raise SnmpConnectionError("No SNMP response received")
+        return "Example identity", "1.3.6.1.4.1.318.1"
+
+    monkeypatch.setattr("app.devices.identify_device", identify)
+    response = client.post(
+        "/api/devices/discover",
+        json={"hosts": ["192.0.2.1", "192.0.2.2"], "port": 161, "snmp_version": "v2c",
+              "community": "example-community", "confirmed": True},
+        headers={"X-CSRF-Token": token},
+    )
+    assert response.status_code == 200
+    assert len(calls) == 2
+    assert response.json()[0]["apc_enterprise"] is True
+    assert response.json()[1]["success"] is False
+    assert "example-community" not in response.text
+    assert client.get("/api/devices").json() == []
+    events = client.get("/api/devices/audit").json()
+    assert [event["outcome"] for event in events] == ["failure", "started", "success", "started"]
+    assert "192.0.2.2:161" in events[0]["details"]
+    assert "example-community" not in str(events)
+
+
+def test_polling_opt_in_requires_confirmation_and_settings_edits_disable_it(client):
+    auth, created = create_managed_device(client)
+    device_id = created.json()["id"]
+    token = auth.json()["csrf_token"]
+    url = f"/api/devices/{device_id}/polling"
+    payload = {"enabled": True, "interval_seconds": 60, "confirmed": True}
+    assert created.json()["polling_enabled"] is False
+    assert client.get("/api/devices/polling/status").json() == {"running": True}
+    assert client.put(url, json=payload).status_code == 403
+    assert client.put(url, json={**payload, "confirmed": False}, headers={"X-CSRF-Token": token}).status_code == 422
+    assert client.put(url, json={**payload, "interval_seconds": 29}, headers={"X-CSRF-Token": token}).status_code == 422
+    assert client.put(url, json=payload, headers={"X-CSRF-Token": token}).json()["polling_enabled"] is True
+    changed = client.patch(
+        f"/api/devices/{device_id}", json={"host": "192.0.2.99"}, headers={"X-CSRF-Token": token},
+    )
+    assert changed.status_code == 200
+    assert changed.json()["polling_enabled"] is False
+    assert any(event["action"] == "device.polling" for event in client.get("/api/devices/audit").json())
+    create_account(role="viewer", username="viewer")
+    viewer_token = login(client, username="viewer").json()["csrf_token"]
+    assert client.put(url, json=payload, headers={"X-CSRF-Token": viewer_token}).status_code == 403
+
+
+def test_manual_identity_result_is_discarded_after_device_edit(client, monkeypatch):
+    auth, created = create_managed_device(client)
+    device_id = created.json()["id"]
+
+    async def identify(*_args):
+        with app.state.test_session() as db:
+            device = db.get(ManagedDevice, device_id)
+            device.host = "192.0.2.99"
+            device.poll_revision += 1
+            db.commit()
+        return "Stale identity", "1.3.6.1.4.1.318"
+
+    monkeypatch.setattr("app.devices.identify_device", identify)
+    result = client.post(
+        f"/api/devices/{device_id}/test", json={"confirmed": True},
+        headers={"X-CSRF-Token": auth.json()["csrf_token"]},
+    )
+    assert result.status_code == 409
+    with app.state.test_session() as db:
+        device = db.get(ManagedDevice, device_id)
+        assert device.sys_description is None
+        assert device.host == "192.0.2.99"
+
+
+def test_stopped_poller_is_visible_and_cannot_be_enabled(client, monkeypatch):
+    auth, created = create_managed_device(client)
+
+    class Stopped:
+        def done(self):
+            return True
+
+    monkeypatch.setattr(app.state, "polling_task", Stopped())
+    assert client.get("/api/devices/polling/status").json() == {"running": False}
+    response = client.put(
+        f"/api/devices/{created.json()['id']}/polling",
+        json={"enabled": True, "confirmed": True},
+        headers={"X-CSRF-Token": auth.json()["csrf_token"]},
+    )
+    assert response.status_code == 503
+    assert client.get("/api/devices").json()[0]["polling_enabled"] is False

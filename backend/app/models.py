@@ -88,6 +88,10 @@ class ManagedDevice(Base):
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sys_description: Mapped[str | None] = mapped_column(String(512), nullable=True)
     sys_object_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    polling_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    poll_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    poll_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_check_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

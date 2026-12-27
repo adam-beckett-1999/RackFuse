@@ -1,5 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import Dashboard from './Dashboard'
+import Discovery from './Discovery'
+import PollingControls from './PollingControls'
+import { formatDeviceTime, type ManagedDevice } from './devices'
 import './App.css'
 
 type User = { id: number; username: string; role: 'admin' | 'viewer'; has_password: boolean }
@@ -8,20 +11,6 @@ type AuthStatus = 'loading' | 'ready' | 'unauthenticated' | 'error'
 type OidcStatus = { enabled: boolean; linked: boolean }
 type OidcSettings = { source: 'none' | 'database' | 'environment'; issuer?: string; client_id?: string; redirect_uri?: string }
 type ProxySettings = { source: 'database' | 'environment'; configured: string[]; active: string[] }
-type ManagedDevice = {
-  id: number
-  name: string
-  host: string
-  port: number
-  kind: 'ups' | 'pdu'
-  model: string | null
-  snmp_version: 'v1' | 'v2c'
-  credential_configured: boolean
-  connection_status: 'untested' | 'connected' | 'failed'
-  last_test_at: string | null
-  sys_description: string | null
-  sys_object_id: string | null
-}
 type DeviceAuditEvent = {
   id: number
   device_name: string
@@ -59,7 +48,11 @@ async function loadDeviceAudit(signal?: AbortSignal): Promise<DeviceAuditEvent[]
 }
 
 function App() {
+  const refreshSequence = useRef(0)
   const [managedDevices, setManagedDevices] = useState<ManagedDevice[]>([])
+  const [deviceStatus, setDeviceStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [pollerRunning, setPollerRunning] = useState(false)
+  const [pollingBusy, setPollingBusy] = useState<number | null>(null)
   const [deviceEvents, setDeviceEvents] = useState<DeviceAuditEvent[]>([])
   const [deviceForm, setDeviceForm] = useState<DeviceForm>(emptyDeviceForm)
   const [deviceMessage, setDeviceMessage] = useState('')
@@ -121,12 +114,25 @@ function App() {
   }
 
   async function refreshManagedDevices(signal?: AbortSignal) {
-    const [currentDevices, events] = await Promise.all([
-      loadManagedDevices(signal),
-      loadDeviceAudit(signal),
-    ])
-    setManagedDevices(currentDevices)
-    setDeviceEvents(events)
+    const sequence = ++refreshSequence.current
+    try {
+      const [currentDevices, events, pollerResponse] = await Promise.all([
+        loadManagedDevices(signal),
+        loadDeviceAudit(signal),
+        fetch('/api/devices/polling/status', { signal }),
+      ])
+      if (!pollerResponse.ok) throw new Error('Unable to load polling status')
+      const poller = (await pollerResponse.json()) as { running: boolean }
+      if (signal?.aborted || sequence !== refreshSequence.current) return
+      setManagedDevices(currentDevices)
+      setDeviceEvents(events)
+      setPollerRunning(poller.running)
+      setDeviceStatus('ready')
+    } catch (error) {
+      if (signal?.aborted || sequence !== refreshSequence.current) return
+      setDeviceStatus('error')
+      throw error
+    }
   }
 
   useEffect(() => {
@@ -177,6 +183,20 @@ function App() {
     return () => controller.abort()
   }, [])
 
+  useEffect(() => {
+    if (authStatus !== 'ready' || user?.role !== 'admin') return
+    const controller = new AbortController()
+    const timer = window.setInterval(() => {
+      void refreshManagedDevices(controller.signal).catch(() => {
+        if (!controller.signal.aborted) setDeviceStatus('error')
+      })
+    }, 10000)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [authStatus, user?.role])
+
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setAuthError('')
@@ -223,8 +243,12 @@ function App() {
         headers: { 'X-CSRF-Token': csrfToken },
       })
       if (!response.ok) throw new Error('Unable to sign out')
+      refreshSequence.current += 1
       setUser(null)
       setManagedDevices([])
+      setDeviceStatus('loading')
+      setPollerRunning(false)
+      setPollingBusy(null)
       setDeviceEvents([])
       setDeviceForm(emptyDeviceForm)
       setDeviceMessage('')
@@ -394,7 +418,7 @@ function App() {
       }
       if (!response.ok) throw new Error('Unable to save device')
       setDeviceForm(emptyDeviceForm)
-      setDeviceMessage('Device settings saved. Test the connection explicitly to verify SNMP access.')
+      setDeviceMessage('Device settings saved. Polling is disabled; test the connection explicitly to verify SNMP access.')
       await refreshManagedDevices()
     } catch {
       setDeviceError('Unable to save device settings. Check the values and backend configuration.')
@@ -415,12 +439,42 @@ function App() {
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
         body: JSON.stringify({ confirmed: true }),
       })
+      if (response.status === 409) {
+        setDeviceError('Device settings or results changed during the test. Refresh and try again.')
+        await refreshManagedDevices()
+        return
+      }
       if (!response.ok) throw new Error('Unable to test device connection')
       const result = (await response.json()) as { success: boolean; message: string }
       setDeviceMessage(`${device.name}: ${result.message}`)
       await refreshManagedDevices()
     } catch {
       setDeviceError('Unable to test the connection. Check the endpoint, SNMP settings, and encryption key.')
+    }
+  }
+
+  async function configurePolling(device: ManagedDevice, enabled: boolean, interval: number) {
+    if (!window.confirm(
+      enabled
+        ? `Enable read-only identity polling for ${device.name} every ${interval} seconds? SNMPv1/v2c sends the community string without encryption.`
+        : `Disable identity polling for ${device.name}? An in-flight request may still complete.`,
+    )) return
+    setDeviceError('')
+    setDeviceMessage('')
+    setPollingBusy(device.id)
+    try {
+      const response = await fetch(`/api/devices/${device.id}/polling`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+        body: JSON.stringify({ enabled, interval_seconds: interval, confirmed: true }),
+      })
+      if (!response.ok) throw new Error('Unable to change polling')
+      await refreshManagedDevices()
+      setDeviceMessage(enabled ? 'Identity polling enabled.' : 'Identity polling disabled.')
+    } catch {
+      setDeviceError('Unable to change polling settings. Check that the polling worker is running and the device encryption key is configured.')
+    } finally {
+      setPollingBusy(null)
     }
   }
 
@@ -541,9 +595,9 @@ function App() {
         {!collapsed && <nav aria-label="Main navigation">
           <a className={!settings ? 'nav-active' : ''} href="#overview">Overview</a>
           <a href="#inventory">Device inventory</a>
+          {user.role === 'admin' && <a href="#discovery">Discover devices</a>}
           {user.role === 'admin' && <a href="#managed-devices">Connected devices</a>}
           <a className={settings ? 'nav-active' : ''} href="#settings">Settings</a>
-          <span>Alarms &amp; events <small>Planned</small></span>
         </nav>}
         <p className="sidebar-footer">Development preview<br />Read-only SNMP checks</p>
       </aside>
@@ -558,10 +612,21 @@ function App() {
         <div className="content">
           {!settings && <>
           {authError && <p className="form-error" role="alert">{authError}</p>}
-          <Dashboard />
+          {user.role === 'admin' && deviceStatus === 'ready' && !pollerRunning &&
+            <p className="form-error" role="alert">Identity polling has stopped. Restart the backend and check its logs.</p>}
+          <Dashboard isAdmin={user.role === 'admin'} devices={managedDevices} deviceStatus={deviceStatus}
+            onRetry={() => {
+              setDeviceError('')
+              void refreshManagedDevices().catch(() => setDeviceStatus('error'))
+            }} />
+          {user.role === 'admin' && <Discovery csrfToken={csrfToken} onSelect={(host, port, snmp_version) => {
+            setDeviceForm({ ...emptyDeviceForm, host, port: String(port), snmp_version })
+            setDeviceError('')
+            setDeviceMessage('Host selected. Enter a device name, type and read-only community to save it.')
+          }} />}
           {user.role === 'admin' && <section className="panel account-panel" id="managed-devices">
             <div className="panel-heading"><div><h2>Connected devices</h2>
-              <p>SNMPv1/v2c read-only identity checks; status shows the last test, not a live connection. No device controls or automatic discovery.</p></div></div>
+              <p>SNMPv1/v2c read-only identity checks; status shows the last check, not a live connection. Editing settings disables polling.</p></div></div>
             <p className="message">SNMPv1/v2c sends community strings in cleartext. Use a read-only community on a trusted management network. A compatible and configured network-management interface is required.</p>
             <form className="account-form device-form" onSubmit={saveDevice}>
               <label>Device name <input required maxLength={128} value={deviceForm.name}
@@ -590,15 +655,19 @@ function App() {
             </form>
             {deviceError && <p className="form-error" role="alert">{deviceError}</p>}
             {deviceMessage && <p className="message" role="status">{deviceMessage}</p>}
-            {managedDevices.length === 0 ? <p className="message">No physical device connections configured.</p> :
+            {deviceStatus !== 'ready' ? <p className="message">{deviceStatus === 'loading' ? 'Loading device connections...' : 'Device connections are unavailable.'}</p> :
+              managedDevices.length === 0 ? <p className="message">No physical device connections configured.</p> :
               <div className="table-wrap"><table><thead><tr>
-                <th>Name</th><th>Endpoint</th><th>Type / model</th><th>SNMP</th><th>Last test</th><th>Device identity</th><th>Actions</th>
+                <th>Name</th><th>Endpoint</th><th>Type / model</th><th>SNMP</th><th>Last check</th><th>Device identity</th><th>Identity polling</th><th>Actions</th>
               </tr></thead><tbody>{managedDevices.map((device) => <tr key={device.id}>
                 <td>{device.name}</td><td>{device.host}:{device.port}</td>
                 <td>{device.kind.toUpperCase()} / {device.model || 'not specified'}</td>
                 <td>{device.snmp_version}</td><td>{device.connection_status}
-                  {device.last_test_at && <><br /><small>{new Date(device.last_test_at).toLocaleString()}</small></>}</td>
-                <td>{device.sys_description || 'Not tested'}{device.sys_object_id && <><br /><small>{device.sys_object_id}</small></>}</td>
+                  {device.last_test_at && <><br /><small>{formatDeviceTime(device.last_test_at)}{device.last_check_source && ` (${device.last_check_source})`}</small></>}</td>
+                <td>{device.sys_description || 'Not available'}{device.sys_object_id && <><br /><small>{device.sys_object_id}</small></>}
+                  {device.apc_enterprise && <><br /><small>APC enterprise OID; model compatibility unverified</small></>}</td>
+                <td><PollingControls key={`${device.id}-${device.poll_interval_seconds}`} device={device} busy={pollingBusy !== null}
+                  onSave={(enabled, interval) => void configurePolling(device, enabled, interval)} /></td>
                 <td>
                   <button type="button" onClick={() => void testDevice(device.id)}>Test read-only connection</button>
                   <button type="button" onClick={() => setDeviceForm({

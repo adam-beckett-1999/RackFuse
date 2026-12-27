@@ -3,15 +3,16 @@ from datetime import datetime, timezone
 from ipaddress import ip_address
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.router import require_admin, require_csrf
 from app.database import get_db
 from app.device_secrets import DeviceSecretError, decrypt_community, encrypt_community
+from app.drivers.apc import is_apc_enterprise
 from app.drivers.snmp import SnmpConnectionError, identify_device
 from app.models import DeviceAuditEvent, ManagedDevice, User
 
@@ -102,6 +103,45 @@ class DeviceResponse(BaseModel):
     last_test_at: datetime | None
     sys_description: str | None
     sys_object_id: str | None
+    apc_enterprise: bool
+    polling_enabled: bool
+    poll_interval_seconds: int
+    last_check_source: str | None
+
+
+class DiscoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hosts: list[str] = Field(min_length=1, max_length=16)
+    port: int = Field(default=161, ge=1, le=65535)
+    snmp_version: Literal["v1", "v2c"]
+    community: str = Field(min_length=1, max_length=255)
+    confirmed: Literal[True]
+
+    @field_validator("hosts")
+    @classmethod
+    def validate_hosts(cls, values: list[str]) -> list[str]:
+        hosts = [_validate_host(value) for value in values]
+        if len(set(hosts)) != len(hosts):
+            raise ValueError("Duplicate hosts are not allowed")
+        return hosts
+
+
+class DiscoveryResult(BaseModel):
+    host: str
+    success: bool
+    message: str
+    sys_description: str | None = None
+    sys_object_id: str | None = None
+    apc_enterprise: bool = False
+
+
+class PollingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    interval_seconds: int = Field(default=60, ge=30, le=3600)
+    confirmed: Literal[True]
 
 
 class ConnectionTestRequest(BaseModel):
@@ -161,7 +201,46 @@ def _response(device: ManagedDevice) -> DeviceResponse:
         last_test_at=device.last_test_at,
         sys_description=device.sys_description,
         sys_object_id=device.sys_object_id,
+        apc_enterprise=is_apc_enterprise(device.sys_object_id),
+        polling_enabled=device.polling_enabled,
+        poll_interval_seconds=device.poll_interval_seconds,
+        last_check_source=device.last_check_source,
     )
+
+
+@router.post("/discover", response_model=list[DiscoveryResult], dependencies=[Depends(require_csrf)])
+async def discover_devices(
+    payload: DiscoveryRequest,
+    admin: Annotated[User, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[DiscoveryResult]:
+    results = []
+    for host in payload.hosts:
+        db.add(DeviceAuditEvent(
+            device_name="Discovery", actor_id=admin.id, actor_name=admin.username,
+            action="device.discovery", outcome="started",
+            details=f"Read-only identity request to {host}:{payload.port}",
+        ))
+        db.commit()
+        try:
+            description, object_id = await identify_device(
+                host, payload.port, payload.snmp_version, payload.community,
+            )
+            result = DiscoveryResult(
+                host=host, success=True, message="Identity query succeeded",
+                sys_description=description, sys_object_id=object_id,
+                apc_enterprise=is_apc_enterprise(object_id),
+            )
+        except SnmpConnectionError as exc:
+            result = DiscoveryResult(host=host, success=False, message=str(exc))
+        db.add(DeviceAuditEvent(
+            device_name="Discovery", actor_id=admin.id, actor_name=admin.username,
+            action="device.discovery", outcome="success" if result.success else "failure",
+            details=f"Identity request to {host}:{payload.port}: {result.message}",
+        ))
+        db.commit()
+        results.append(result)
+    return results
 
 
 @router.get("", response_model=list[DeviceResponse])
@@ -171,6 +250,11 @@ def list_devices(
 ) -> list[DeviceResponse]:
     devices = db.scalars(select(ManagedDevice).order_by(ManagedDevice.id)).all()
     return [_response(device) for device in devices]
+
+
+@router.get("/polling/status")
+def polling_status(request: Request, _admin: Annotated[User, Depends(require_admin)]) -> dict[str, bool]:
+    return {"running": not request.app.state.polling_task.done()}
 
 
 @router.post(
@@ -238,13 +322,50 @@ def update_device(
     device.last_test_at = None
     device.sys_description = None
     device.sys_object_id = None
+    device.last_check_source = None
+    device.polling_enabled = False
+    device.poll_revision += 1
     db.add(device)
-    _record_event(db, device, admin, "device.update", "success", "Device connection settings updated")
+    _record_event(db, device, admin, "device.update", "success", "Device settings updated; polling disabled")
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "A device already uses this host and port") from exc
+    db.refresh(device)
+    return _response(device)
+
+
+@router.put(
+    "/{device_id}/polling",
+    response_model=DeviceResponse,
+    dependencies=[Depends(require_csrf)],
+)
+def configure_polling(
+    device_id: int,
+    payload: PollingRequest,
+    request: Request,
+    admin: Annotated[User, Depends(require_admin)],
+    db: Annotated[Session, Depends(get_db)],
+) -> DeviceResponse:
+    device = db.get(ManagedDevice, device_id)
+    if device is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Device not found")
+    if payload.enabled:
+        if request.app.state.polling_task.done():
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Identity polling is not running")
+        try:
+            decrypt_community(device.community_encrypted)
+        except DeviceSecretError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    device.polling_enabled = payload.enabled
+    device.poll_interval_seconds = payload.interval_seconds
+    device.poll_revision += 1
+    _record_event(
+        db, device, admin, "device.polling", "success",
+        f"Identity polling {'enabled' if payload.enabled else 'disabled'}; interval {payload.interval_seconds}s",
+    )
+    db.commit()
     db.refresh(device)
     return _response(device)
 
@@ -287,40 +408,47 @@ async def test_device_connection(
     except DeviceSecretError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
 
-    tested_at = datetime.now(timezone.utc)
+    revision = device.poll_revision
+    previous_check = device.last_test_at
+    device_name = device.name
+    host, port, version = device.host, device.port, device.snmp_version
+    db.commit()
     try:
         description, object_id = await identify_device(
-            device.host,
-            device.port,
-            device.snmp_version,
-            community,
+            host, port, version, community,
         )
     except SnmpConnectionError as exc:
-        message = str(exc)
-        device.connection_status = "failed"
-        device.last_test_at = tested_at
-        device.sys_description = None
-        device.sys_object_id = None
-        _record_event(db, device, admin, "device.connection_test", "failure", message)
-        db.commit()
-        return ConnectionTestResponse(success=False, message=message, tested_at=tested_at)
-
-    device.connection_status = "connected"
-    device.last_test_at = tested_at
-    device.sys_description = description
-    device.sys_object_id = object_id
-    _record_event(
-        db,
-        device,
-        admin,
-        "device.connection_test",
-        "success",
-        "Read-only system identity query succeeded",
+        success, message = False, str(exc)
+        description, object_id = None, None
+    else:
+        success, message = True, "Read-only system identity query succeeded"
+    tested_at = datetime.now(timezone.utc)
+    changed = db.execute(
+        update(ManagedDevice)
+        .where(
+            ManagedDevice.id == device_id,
+            ManagedDevice.poll_revision == revision,
+            ManagedDevice.last_test_at == previous_check,
+        )
+        .values(
+            connection_status="connected" if success else "failed",
+            last_test_at=tested_at, last_check_source="manual",
+            sys_description=description, sys_object_id=object_id,
+        )
     )
+    if changed.rowcount != 1:
+        db.add(DeviceAuditEvent(
+            device_name=device_name, actor_id=admin.id, actor_name=admin.username,
+            action="device.connection_test", outcome="discarded",
+            details="Identity result discarded because device settings or results changed",
+        ))
+        db.commit()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Device settings or results changed during the test")
+    _record_event(db, device, admin, "device.connection_test", "success" if success else "failure", message)
     db.commit()
     return ConnectionTestResponse(
-        success=True,
-        message="Read-only SNMP identity query succeeded",
+        success=success,
+        message=message,
         sys_description=description,
         sys_object_id=object_id,
         tested_at=tested_at,
