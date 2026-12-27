@@ -53,7 +53,7 @@ export default function Dashboard({ isAdmin, devices, deviceStatus, onRetry }: P
               {devices.length === 0 ? (
                 <div className="inventory-empty">
                   <h3>No devices configured</h3>
-                  <p>Add a device connection below, then explicitly test its identity.</p>
+                  <p><a href="#discovery">Discover a device</a> to add a connection.</p>
                 </div>
               ) : (
                 <div className="table-wrap">

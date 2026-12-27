@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 
 type Result = {
   host: string
@@ -12,9 +12,12 @@ type Result = {
 type Props = {
   csrfToken: string
   onSelect: (host: string, port: number, version: 'v1' | 'v2c') => void
+  onStart: () => boolean
+  disabled: boolean
+  children?: ReactNode
 }
 
-export default function Discovery({ csrfToken, onSelect }: Props) {
+export default function Discovery({ csrfToken, onSelect, onStart, disabled, children }: Props) {
   const [hosts, setHosts] = useState('')
   const [port, setPort] = useState('161')
   const [version, setVersion] = useState<'v1' | 'v2c'>('v2c')
@@ -36,6 +39,7 @@ export default function Discovery({ csrfToken, onSelect }: Props) {
       `Send one read-only SNMP identity request to each of ${targets.length} specified hosts? ` +
       'SNMPv1/v2c community strings are sent without encryption. Only probe networks you are authorized to access.',
     )) return
+    if (!onStart()) return
     setBusy(true)
     setResults([])
     setResultSettings(null)
@@ -62,18 +66,18 @@ export default function Discovery({ csrfToken, onSelect }: Props) {
         <p>Query up to 16 explicitly entered hosts. No subnet scanning or automatic adoption is performed.</p></div></div>
       <form className="account-form" onSubmit={discover}>
         <label>Hosts or IP addresses (one per line or comma-separated)
-          <textarea required maxLength={4064} value={hosts} disabled={busy}
+          <textarea required maxLength={4064} value={hosts} disabled={busy || disabled}
             onChange={(event) => setHosts(event.target.value)} />
         </label>
-        <label>Port <input required type="number" min={1} max={65535} value={port} disabled={busy}
+        <label>Port <input required type="number" min={1} max={65535} value={port} disabled={busy || disabled}
           onChange={(event) => setPort(event.target.value)} /></label>
-        <label>SNMP version <select value={version} disabled={busy}
+        <label>SNMP version <select value={version} disabled={busy || disabled}
           onChange={(event) => setVersion(event.target.value as 'v1' | 'v2c')}>
           <option value="v1">SNMPv1</option><option value="v2c">SNMPv2c</option>
         </select></label>
         <label>Read-only community string <input required type="password" autoComplete="new-password"
-          maxLength={255} value={community} disabled={busy} onChange={(event) => setCommunity(event.target.value)} /></label>
-        <button type="submit" disabled={busy}>{busy ? 'Discovering...' : 'Discover hosts'}</button>
+          maxLength={255} value={community} disabled={busy || disabled} onChange={(event) => setCommunity(event.target.value)} /></label>
+        <button type="submit" disabled={busy || disabled}>{busy ? 'Discovering...' : 'Discover hosts'}</button>
       </form>
       {error && <p className="form-error" role="alert">{error}</p>}
       {results.length > 0 && resultSettings && <div className="table-wrap"><table>
@@ -83,12 +87,12 @@ export default function Discovery({ csrfToken, onSelect }: Props) {
           <td>{result.sys_description || 'Not available'}
             {result.sys_object_id && <><br /><small>{result.sys_object_id}</small></>}
             {result.apc_enterprise && <><br /><small>APC enterprise OID; model compatibility unverified</small></>}</td>
-          <td>{result.success && <button type="button" onClick={() => {
+          <td>{result.success && <button type="button" disabled={disabled} onClick={() => {
             onSelect(result.host, resultSettings.port, resultSettings.version)
-            window.location.hash = '#managed-devices'
-          }}>Use host</button>}</td>
+          }}>Add device</button>}</td>
         </tr>)}</tbody>
       </table></div>}
+      {children}
     </section>
   )
 }

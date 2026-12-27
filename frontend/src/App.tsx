@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import Dashboard from './Dashboard'
+import DeviceConnectionForm from './DeviceConnectionForm'
 import Discovery from './Discovery'
 import PollingControls from './PollingControls'
-import { formatDeviceTime, type ManagedDevice } from './devices'
+import { formatDeviceTime, type DeviceForm, type ManagedDevice } from './devices'
 import './App.css'
 
 type User = { id: number; username: string; role: 'admin' | 'viewer'; has_password: boolean }
@@ -20,17 +21,6 @@ type DeviceAuditEvent = {
   details: string
   created_at: string
 }
-type DeviceForm = {
-  id: number | null
-  name: string
-  host: string
-  port: string
-  kind: 'ups' | 'pdu'
-  model: string
-  snmp_version: 'v1' | 'v2c'
-  community: string
-}
-
 const emptyDeviceForm: DeviceForm = {
   id: null, name: '', host: '', port: '161', kind: 'pdu', model: '', snmp_version: 'v2c', community: '',
 }
@@ -55,6 +45,10 @@ function App() {
   const [pollingBusy, setPollingBusy] = useState<number | null>(null)
   const [deviceEvents, setDeviceEvents] = useState<DeviceAuditEvent[]>([])
   const [deviceForm, setDeviceForm] = useState<DeviceForm>(emptyDeviceForm)
+  const [adopting, setAdopting] = useState(false)
+  const [deviceSaving, setDeviceSaving] = useState(false)
+  const [adoptionMessage, setAdoptionMessage] = useState('')
+  const [adoptionError, setAdoptionError] = useState('')
   const [deviceMessage, setDeviceMessage] = useState('')
   const [deviceError, setDeviceError] = useState('')
   const [authStatus, setAuthStatus] = useState<AuthStatus>('loading')
@@ -251,6 +245,10 @@ function App() {
       setPollingBusy(null)
       setDeviceEvents([])
       setDeviceForm(emptyDeviceForm)
+      setAdopting(false)
+      setDeviceSaving(false)
+      setAdoptionMessage('')
+      setAdoptionError('')
       setDeviceMessage('')
       setDeviceError('')
       setUsers([])
@@ -389,10 +387,21 @@ function App() {
     }
   }
 
+  function confirmDiscardAdoption() {
+    const hasChanges = adopting && (
+      deviceForm.name !== '' || deviceForm.model !== '' ||
+      deviceForm.community !== '' || deviceForm.kind !== 'pdu'
+    )
+    return !hasChanges || window.confirm('Discard the device details you entered?')
+  }
+
   async function saveDevice(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setDeviceMessage('')
-    setDeviceError('')
+    const editing = deviceForm.id !== null
+    const setMessage = editing ? setDeviceMessage : setAdoptionMessage
+    const setError = editing ? setDeviceError : setAdoptionError
+    setMessage('')
+    setError('')
     const body = {
       name: deviceForm.name,
       host: deviceForm.host,
@@ -402,6 +411,8 @@ function App() {
       snmp_version: deviceForm.snmp_version,
       ...(deviceForm.community ? { community: deviceForm.community } : {}),
     }
+    let saved = false
+    setDeviceSaving(true)
     try {
       const response = await fetch(deviceForm.id ? `/api/devices/${deviceForm.id}` : '/api/devices', {
         method: deviceForm.id ? 'PATCH' : 'POST',
@@ -409,19 +420,25 @@ function App() {
         body: JSON.stringify(body),
       })
       if (response.status === 409) {
-        setDeviceError('A device is already configured at that host and port.')
+        setError('A device is already configured at that host and port.')
         return
       }
       if (response.status === 503) {
-        setDeviceError('Device credential encryption is unavailable. Configure DEVICE_ENCRYPTION_KEY and restart the backend.')
+        setError('Device credential encryption is unavailable. Configure DEVICE_ENCRYPTION_KEY and restart the backend.')
         return
       }
       if (!response.ok) throw new Error('Unable to save device')
+      saved = true
       setDeviceForm(emptyDeviceForm)
-      setDeviceMessage('Device settings saved. Polling is disabled; test the connection explicitly to verify SNMP access.')
+      setAdopting(false)
+      setMessage('Device settings saved. Polling is disabled; test the connection explicitly to verify SNMP access.')
       await refreshManagedDevices()
     } catch {
-      setDeviceError('Unable to save device settings. Check the values and backend configuration.')
+      setError(saved
+        ? 'Device saved, but inventory could not be refreshed. Retry loading the inventory.'
+        : 'Unable to save device settings. Check the values and backend configuration.')
+    } finally {
+      setDeviceSaving(false)
     }
   }
 
@@ -619,40 +636,44 @@ function App() {
               setDeviceError('')
               void refreshManagedDevices().catch(() => setDeviceStatus('error'))
             }} />
-          {user.role === 'admin' && <Discovery csrfToken={csrfToken} onSelect={(host, port, snmp_version) => {
+          {user.role === 'admin' && <Discovery csrfToken={csrfToken} disabled={deviceSaving} onStart={() => {
+            if (!confirmDiscardAdoption()) return false
+            if (adopting) setDeviceForm(emptyDeviceForm)
+            setAdopting(false)
+            setAdoptionMessage('')
+            setAdoptionError('')
+            return true
+          }} onSelect={(host, port, snmp_version) => {
+            if (!confirmDiscardAdoption()) return
+            if (deviceForm.id !== null && !window.confirm('Discard the current device edits?')) return
             setDeviceForm({ ...emptyDeviceForm, host, port: String(port), snmp_version })
+            setAdopting(true)
             setDeviceError('')
-            setDeviceMessage('Host selected. Enter a device name, type and read-only community to save it.')
-          }} />}
+            setDeviceMessage('')
+            setAdoptionError('')
+            setAdoptionMessage('')
+          }}>
+            {adopting && <DeviceConnectionForm key={`${deviceForm.host}:${deviceForm.port}-${deviceForm.snmp_version}`}
+              form={deviceForm} busy={deviceSaving} onChange={setDeviceForm}
+              onSubmit={saveDevice} onCancel={() => {
+                setDeviceForm(emptyDeviceForm)
+                setAdopting(false)
+                setAdoptionError('')
+                setAdoptionMessage('')
+              }} />}
+            {adoptionError && <p className="form-error" role="alert">{adoptionError}</p>}
+            {adoptionMessage && <p className="message" role="status">{adoptionMessage}</p>}
+          </Discovery>}
           {user.role === 'admin' && <section className="panel account-panel" id="managed-devices">
             <div className="panel-heading"><div><h2>Connected devices</h2>
               <p>SNMPv1/v2c read-only identity checks; status shows the last check, not a live connection. Editing settings disables polling.</p></div></div>
             <p className="message">SNMPv1/v2c sends community strings in cleartext. Use a read-only community on a trusted management network. A compatible and configured network-management interface is required.</p>
-            <form className="account-form device-form" onSubmit={saveDevice}>
-              <label>Device name <input required maxLength={128} value={deviceForm.name}
-                onChange={(event) => setDeviceForm({ ...deviceForm, name: event.target.value })} /></label>
-              <label>Host or IP address <input required maxLength={253} value={deviceForm.host}
-                onChange={(event) => setDeviceForm({ ...deviceForm, host: event.target.value })} /></label>
-              <label>Port <input required type="number" min={1} max={65535} value={deviceForm.port}
-                onChange={(event) => setDeviceForm({ ...deviceForm, port: event.target.value })} /></label>
-              <label>Type <select value={deviceForm.kind}
-                onChange={(event) => setDeviceForm({ ...deviceForm, kind: event.target.value as 'ups' | 'pdu' })}>
-                <option value="ups">UPS</option><option value="pdu">PDU</option>
-              </select></label>
-              <label>Model (label only) <input maxLength={128} value={deviceForm.model}
-                onChange={(event) => setDeviceForm({ ...deviceForm, model: event.target.value })} /></label>
-              <label>SNMP version <select value={deviceForm.snmp_version}
-                onChange={(event) => setDeviceForm({ ...deviceForm, snmp_version: event.target.value as 'v1' | 'v2c' })}>
-                <option value="v1">SNMPv1</option><option value="v2c">SNMPv2c</option>
-              </select></label>
-              <label>Community string {deviceForm.id && '(leave blank to keep current)'}
-                <input type="password" autoComplete="new-password" maxLength={255}
-                  required={!deviceForm.id} value={deviceForm.community}
-                  onChange={(event) => setDeviceForm({ ...deviceForm, community: event.target.value })} />
-              </label>
-              <button type="submit">{deviceForm.id ? 'Save device changes' : 'Add device'}</button>
-              {deviceForm.id && <button type="button" onClick={() => setDeviceForm(emptyDeviceForm)}>Cancel edit</button>}
-            </form>
+            {deviceForm.id !== null && <DeviceConnectionForm key={deviceForm.id} form={deviceForm} busy={deviceSaving} onChange={setDeviceForm}
+              onSubmit={saveDevice} onCancel={() => {
+                setDeviceForm(emptyDeviceForm)
+                setDeviceError('')
+                setDeviceMessage('')
+              }} />}
             {deviceError && <p className="form-error" role="alert">{deviceError}</p>}
             {deviceMessage && <p className="message" role="status">{deviceMessage}</p>}
             {deviceStatus !== 'ready' ? <p className="message">{deviceStatus === 'loading' ? 'Loading device connections...' : 'Device connections are unavailable.'}</p> :
@@ -670,11 +691,19 @@ function App() {
                   onSave={(enabled, interval) => void configurePolling(device, enabled, interval)} /></td>
                 <td>
                   <button type="button" onClick={() => void testDevice(device.id)}>Test read-only connection</button>
-                  <button type="button" onClick={() => setDeviceForm({
-                    id: device.id, name: device.name, host: device.host, port: String(device.port),
-                    kind: device.kind, model: device.model || '', snmp_version: device.snmp_version, community: '',
-                  })}>Edit</button>
-                  <button type="button" onClick={() => void deleteDevice(device.id)}>Remove</button>
+                  <button type="button" disabled={deviceSaving} onClick={() => {
+                    if (!confirmDiscardAdoption()) return
+                    setAdopting(false)
+                    setAdoptionError('')
+                    setAdoptionMessage('')
+                    setDeviceError('')
+                    setDeviceMessage('')
+                    setDeviceForm({
+                      id: device.id, name: device.name, host: device.host, port: String(device.port),
+                      kind: device.kind, model: device.model || '', snmp_version: device.snmp_version, community: '',
+                    })
+                  }}>Edit</button>
+                  <button type="button" disabled={deviceSaving} onClick={() => void deleteDevice(device.id)}>Remove</button>
                 </td>
               </tr>)}</tbody></table></div>}
             <div className="panel-heading"><div><h3>Recent device activity</h3>

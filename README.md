@@ -26,7 +26,7 @@ Before saving device connection credentials, generate a dedicated Fernet key and
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Do not reuse `OIDC_ENCRYPTION_KEY`. Back up both keys separately from the database; losing the device key makes saved SNMP community strings unrecoverable. Device credentials are encrypted at rest but SNMPv1/v2c sends community strings in cleartext over the network. Use a read-only community on an isolated management network; do not use a write-enabled community. SNMPv3 and control operations are not implemented. You can enter the AP7920 and SMT1500RMI2U under **Connected devices** as inventory labels, but neither model has been tested for RackFuse compatibility. The UPS needs a compatible configured network-management interface.
+Do not reuse `OIDC_ENCRYPTION_KEY`. Back up both keys separately from the database; losing the device key makes saved SNMP community strings unrecoverable. Device credentials are encrypted at rest but SNMPv1/v2c sends community strings in cleartext over the network. Use a read-only community on an isolated management network; do not use a write-enabled community. SNMPv3 and control operations are not implemented. When adding a discovered device, you can enter AP7920 or SMT1500RMI2U as an inventory label, but neither model has been tested for RackFuse compatibility. The UPS needs a compatible configured network-management interface.
 
 For local development without Docker, use Python 3.12+ and Node.js 24. The backend uses a local SQLite database at `backend/rackfuse.db`, or a SQLite `DATABASE_URL` if set. Remove any exported `POSTGRES_*` settings first; they cause startup to fail rather than silently create an empty database.
 
@@ -43,21 +43,6 @@ SESSION_COOKIE_SECURE=false uvicorn app.main:app --reload --no-access-log --no-p
 The CLI prompts for a username and password without echoing the password. Passwords must be at least 12 characters. Authenticated administrators can create viewer accounts and reset existing local viewer passwords in the UI; resets revoke all sessions for that account. Communicate the new password securely and have the user change it after signing in; a change is not enforced automatically. Administrators must use their own password change form, and resets cannot add a password to an OIDC-only account. Users can change their own password, which revokes their other sessions. Public registration is disabled. Local non-HTTPS development must set `SESSION_COOKIE_SECURE=false` in the backend environment. The default is `true`. Docker Compose defaults to disabling Secure cookies because the development UI uses localhost HTTP.
 
 In another terminal, run `cd frontend && npm ci && npm run dev`. The Vite server proxies `/api` to `http://localhost:8000`.
-
-## Migrating an existing Compose installation from PostgreSQL
-
-**Do not start the new backend before migrating:** it would initialize a new, empty SQLite database and the migration refuses to overwrite it. Back up the existing PostgreSQL volume and retain the original `.env`, including its PostgreSQL credentials and any `OIDC_ENCRYPTION_KEY`. Stop all application instances and other writers. The source must already be at this version's latest Alembic revision; upgrade it using the previous version first if necessary. The migration does not support a custom PostgreSQL schema or external PostgreSQL instance.
-
-Find the actual existing volume name with `docker volume ls`; it normally ends in `_postgres_data`. With the same Compose project name as the old installation, set `RACKFUSE_POSTGRES_VOLUME` to that exact name in the shell, then run:
-
-```sh
-docker compose stop backend frontend
-docker compose -f compose.yaml -f compose.migrate.yaml run --build --rm migration
-docker compose -f compose.yaml -f compose.migrate.yaml stop db
-docker compose up --build
-```
-
-The migration image alone installs the PostgreSQL driver. It reads a consistent snapshot, checks the schema and row counts, and creates the SQLite database only if the destination does not already exist. It leaves the old PostgreSQL volume intact; verify accounts, settings and sign-in before retiring the backup. If the migration fails, correct the reported problem before retrying. Do not remove an existing SQLite database unless its data has been backed up and you explicitly intend to replace it. The OIDC encryption key must remain unchanged.
 
 ## Reverse proxy (development only)
 
@@ -76,7 +61,7 @@ Uvicorn's own proxy-header handling must remain disabled with `--no-proxy-header
 Administrators can configure one trusted provider in **Settings → OIDC provider configuration**. Before doing so, generate a Fernet key with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and set `OIDC_ENCRYPTION_KEY` in the backend environment (or local `.env` for Compose). Keep the key outside the database, restrict access to it and back it up separately: losing or changing it makes the stored client secret unreadable until the provider is reconfigured. The client secret is encrypted in the database and is never returned by the settings API. Enter it again when saving changes. Protect the environment, database backups and transport as well; encryption at rest does not protect a compromised running server.
 
 Environment variables and Compose `.env` files are not encrypted by RackFuse; protect them with operating-system permissions or an external secret manager. The database also temporarily stores OIDC PKCE verifiers and nonces for in-progress flows; expired flows are removed when another flow starts.
-Device SNMP credentials are encrypted using the separate `DEVICE_ENCRYPTION_KEY`; never log or expose them through the API. Only administrators can discover or manage devices. Discovery requires confirmation and accepts at most 16 individually specified hosts, with one read-only identity GET per host; attempts and outcomes are audited. It does not scan subnets or save discovered devices or credentials. Select a result and explicitly save a connection to adopt it.
+Device SNMP credentials are encrypted using the separate `DEVICE_ENCRYPTION_KEY`; never log or expose them through the API. Only administrators can discover or manage devices. Discovery requires confirmation and accepts at most 16 individually specified hosts, with one read-only identity GET per host; attempts and outcomes are audited. It does not scan subnets or save discovered devices or credentials. To adopt a successful result, select **Add device** in discovery, enter its details and re-enter the read-only community; then explicitly save the connection. Edit existing connections under **Connected devices**.
 
 Administrators may explicitly enable identity polling per saved connection, with an interval of 30–3600 seconds (default 60). Polling is disabled by default, survives backend restarts when enabled, and uses the saved read-only credentials. Editing a device disables polling and requires re-enabling it. Disabling polling prevents future scheduled requests, but an in-flight request may finish; stale results are discarded. One single-process backend worker polls devices sequentially, so the interval is a minimum and checks may be delayed by other devices or timeouts. Do not run multiple backend instances or workers against the same database. The UI refreshes stored results every 10 seconds; a failed check is not a diagnosis of the device. Manual tests and discovery require explicit confirmation. Both manual checks and polling send a bounded, single read-only SNMP GET for `sysDescr` and `sysObjectID`, without retries.
 
@@ -98,7 +83,7 @@ Authorization codes appear in the callback URL. The development server disables 
 docker compose config --quiet
 ```
 
-Avoid printing resolved Compose configuration when it contains secrets. Tests do not require hardware or PostgreSQL.
+Avoid printing resolved Compose configuration when it contains secrets. Tests do not require hardware.
 
 ## Design and plans
 
