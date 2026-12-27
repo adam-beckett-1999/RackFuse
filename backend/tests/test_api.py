@@ -664,20 +664,34 @@ def test_polling_opt_in_requires_confirmation_and_settings_edits_disable_it(clie
     url = f"/api/devices/{device_id}/polling"
     payload = {"enabled": True, "interval_seconds": 60, "confirmed": True}
     assert created.json()["polling_enabled"] is False
+    assert created.json()["measurements_enabled"] is False
     assert client.get("/api/devices/polling/status").json() == {"running": True}
     assert client.put(url, json=payload).status_code == 403
     assert client.put(url, json={**payload, "confirmed": False}, headers={"X-CSRF-Token": token}).status_code == 422
     assert client.put(url, json={**payload, "interval_seconds": 29}, headers={"X-CSRF-Token": token}).status_code == 422
     assert client.put(url, json=payload, headers={"X-CSRF-Token": token}).json()["polling_enabled"] is True
+    assert client.get("/api/devices").json()[0]["measurements_enabled"] is False
+    assert client.put(
+        url, json={**payload, "enabled": False, "measurements_enabled": True},
+        headers={"X-CSRF-Token": token},
+    ).status_code == 422
+    enabled = client.put(
+        url, json={**payload, "measurements_enabled": True}, headers={"X-CSRF-Token": token},
+    )
+    assert enabled.json()["measurements_enabled"] is True
     changed = client.patch(
         f"/api/devices/{device_id}", json={"host": "192.0.2.99"}, headers={"X-CSRF-Token": token},
     )
     assert changed.status_code == 200
     assert changed.json()["polling_enabled"] is False
+    assert changed.json()["measurements_enabled"] is False
     assert any(event["action"] == "device.polling" for event in client.get("/api/devices/audit").json())
+    assert any(event["action"] == "device.measurements" for event in client.get("/api/devices/audit").json())
     create_account(role="viewer", username="viewer")
     viewer_token = login(client, username="viewer").json()["csrf_token"]
-    assert client.put(url, json=payload, headers={"X-CSRF-Token": viewer_token}).status_code == 403
+    assert client.put(
+        url, json={**payload, "measurements_enabled": True}, headers={"X-CSRF-Token": viewer_token},
+    ).status_code == 403
 
 
 def test_manual_identity_result_is_discarded_after_device_edit(client, monkeypatch):

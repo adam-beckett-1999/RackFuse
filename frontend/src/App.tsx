@@ -470,11 +470,11 @@ function App() {
     }
   }
 
-  async function configurePolling(device: ManagedDevice, enabled: boolean, interval: number) {
+  async function configurePolling(device: ManagedDevice, enabled: boolean, interval: number, measurements: boolean) {
     if (!window.confirm(
       enabled
-        ? `Enable read-only identity polling for ${device.name} every ${interval} seconds? SNMPv1/v2c sends the community string without encryption.`
-        : `Disable identity polling for ${device.name}? An in-flight request may still complete.`,
+        ? `Enable read-only identity polling${measurements ? ' and standard measurements' : ' only'} for ${device.name} every ${interval} seconds? SNMPv1/v2c sends the community string without encryption.`
+        : `Disable polling and measurements for ${device.name}? An in-flight request may still complete.`,
     )) return
     setDeviceError('')
     setDeviceMessage('')
@@ -483,11 +483,11 @@ function App() {
       const response = await fetch(`/api/devices/${device.id}/polling`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-        body: JSON.stringify({ enabled, interval_seconds: interval, confirmed: true }),
+        body: JSON.stringify({ enabled, interval_seconds: interval, measurements_enabled: measurements, confirmed: true }),
       })
       if (!response.ok) throw new Error('Unable to change polling')
       await refreshManagedDevices()
-      setDeviceMessage(enabled ? 'Identity polling enabled.' : 'Identity polling disabled.')
+      setDeviceMessage(enabled ? `Identity polling enabled; measurements ${measurements ? 'enabled' : 'disabled'}.` : 'Polling disabled.')
     } catch {
       setDeviceError('Unable to change polling settings. Check that the polling worker is running and the device encryption key is configured.')
     } finally {
@@ -666,7 +666,7 @@ function App() {
           </Discovery>}
           {user.role === 'admin' && <section className="panel account-panel" id="managed-devices">
             <div className="panel-heading"><div><h2>Connected devices</h2>
-              <p>SNMPv1/v2c read-only identity checks; status shows the last check, not a live connection. Editing settings disables polling.</p></div></div>
+              <p>Read-only identity checks and separately opted-in measurements. Status shows the last check, not a live connection. Editing settings disables polling.</p></div></div>
             <p className="message">SNMPv1/v2c sends community strings in cleartext. Use a read-only community on a trusted management network. A compatible and configured network-management interface is required.</p>
             {deviceForm.id !== null && <DeviceConnectionForm key={deviceForm.id} form={deviceForm} busy={deviceSaving} onChange={setDeviceForm}
               onSubmit={saveDevice} onCancel={() => {
@@ -679,7 +679,7 @@ function App() {
             {deviceStatus !== 'ready' ? <p className="message">{deviceStatus === 'loading' ? 'Loading device connections...' : 'Device connections are unavailable.'}</p> :
               managedDevices.length === 0 ? <p className="message">No physical device connections configured.</p> :
               <div className="table-wrap"><table><thead><tr>
-                <th>Name</th><th>Endpoint</th><th>Type / model</th><th>SNMP</th><th>Last check</th><th>Device identity</th><th>Identity polling</th><th>Actions</th>
+                <th>Name</th><th>Endpoint</th><th>Type / model</th><th>SNMP</th><th>Last check</th><th>Device identity</th><th>Polling and measurements</th><th>Actions</th>
               </tr></thead><tbody>{managedDevices.map((device) => <tr key={device.id}>
                 <td>{device.name}</td><td>{device.host}:{device.port}</td>
                 <td>{device.kind.toUpperCase()} / {device.model || 'not specified'}</td>
@@ -687,8 +687,8 @@ function App() {
                   {device.last_test_at && <><br /><small>{formatDeviceTime(device.last_test_at)}{device.last_check_source && ` (${device.last_check_source})`}</small></>}</td>
                 <td>{device.sys_description || 'Not available'}{device.sys_object_id && <><br /><small>{device.sys_object_id}</small></>}
                   {device.apc_enterprise && <><br /><small>APC enterprise OID; model compatibility unverified</small></>}</td>
-                <td><PollingControls key={`${device.id}-${device.poll_interval_seconds}`} device={device} busy={pollingBusy !== null}
-                  onSave={(enabled, interval) => void configurePolling(device, enabled, interval)} /></td>
+                <td><PollingControls key={`${device.id}-${device.poll_interval_seconds}-${device.measurements_enabled}`} device={device} busy={pollingBusy !== null}
+                  onSave={(enabled, interval, measurements) => void configurePolling(device, enabled, interval, measurements)} /></td>
                 <td>
                   <button type="button" onClick={() => void testDevice(device.id)}>Test read-only connection</button>
                   <button type="button" disabled={deviceSaving} onClick={() => {

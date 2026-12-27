@@ -22,6 +22,18 @@ def _safe_value(value: object, max_length: int) -> str:
     return "".join(character for character in rendered if character.isprintable())[:max_length]
 
 
+async def create_target(host: str, port: int) -> UdpTransportTarget:
+    try:
+        return await asyncio.wait_for(
+            UdpTransportTarget.create((host, port), timeout=2, retries=0),
+            timeout=3,
+        )
+    except TimeoutError as exc:
+        raise SnmpConnectionError("SNMP target resolution timed out") from exc
+    except (OSError, PySnmpError, ValueError) as exc:
+        raise SnmpConnectionError("Unable to resolve the SNMP endpoint") from exc
+
+
 async def identify_device(
     host: str,
     port: int,
@@ -30,19 +42,7 @@ async def identify_device(
 ) -> tuple[str, str]:
     dispatcher = SnmpDispatcher()
     try:
-        try:
-            target = await asyncio.wait_for(
-                UdpTransportTarget.create(
-                    (host, port),
-                    timeout=2,
-                    retries=0,
-                ),
-                timeout=3,
-            )
-        except TimeoutError as exc:
-            raise SnmpConnectionError("SNMP target resolution timed out") from exc
-        except (OSError, PySnmpError, ValueError) as exc:
-            raise SnmpConnectionError("Unable to resolve the SNMP endpoint") from exc
+        target = await create_target(host, port)
         try:
             error, error_status, _error_index, bindings = await asyncio.wait_for(
                 get_cmd(

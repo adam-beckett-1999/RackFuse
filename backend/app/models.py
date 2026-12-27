@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -92,6 +92,10 @@ class ManagedDevice(Base):
     poll_interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
     poll_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_check_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    measurements_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    measurements_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    measurements_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    measurements: Mapped[dict[str, object] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

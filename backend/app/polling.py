@@ -1,4 +1,4 @@
-"""Single-process, opt-in polling of standard SNMP identity objects."""
+"""Single-process, separately opted-in read-only SNMP polling."""
 
 import asyncio
 import logging
@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.device_secrets import DeviceSecretError, decrypt_community
+from app.drivers.measurements import MeasurementCancelled, read_measurements
 from app.drivers.snmp import SnmpConnectionError, identify_device
 from app.models import ManagedDevice
 
@@ -25,6 +26,7 @@ async def poll_due_devices(sessions: sessionmaker[Session]) -> None:
             (
                 device.id, device.host, device.port, device.snmp_version,
                 device.community_encrypted, device.poll_revision, device.last_test_at,
+                device.kind, device.measurements_enabled,
             )
             for device in devices
             if device.last_test_at is None
@@ -32,7 +34,7 @@ async def poll_due_devices(sessions: sessionmaker[Session]) -> None:
             + timedelta(seconds=device.poll_interval_seconds)
         ]
 
-    for device_id, host, port, version, encrypted, revision, previous_check in snapshots:
+    for device_id, host, port, version, encrypted, revision, previous_check, kind, measurements_enabled in snapshots:
         # Do not start a later queued request if it was disabled or edited meanwhile.
         with sessions() as db:
             current = db.get(ManagedDevice, device_id)
@@ -41,6 +43,8 @@ async def poll_due_devices(sessions: sessionmaker[Session]) -> None:
                 or current.poll_revision != revision or current.last_test_at != previous_check
             ):
                 continue
+        community: str | None = None
+        result: dict[str, object]
         try:
             community = decrypt_community(encrypted)
             description, object_id = await identify_device(host, port, version, community)
@@ -55,6 +59,32 @@ async def poll_due_devices(sessions: sessionmaker[Session]) -> None:
                 "sys_description": None,
                 "sys_object_id": None,
             }
+        if measurements_enabled:
+            readings = None
+            measurement_status = "failed"
+            measurement_started_at = datetime.now(timezone.utc)
+            if community is not None and result["connection_status"] == "connected":
+                def allowed() -> bool:
+                    with sessions() as db:
+                        current = db.get(ManagedDevice, device_id)
+                        return bool(
+                            current is not None and current.polling_enabled
+                            and current.measurements_enabled and current.poll_revision == revision
+                            and current.last_test_at == previous_check
+                        )
+
+                try:
+                    readings = await read_measurements(host, port, version, community, kind, allowed)
+                    measurement_status = "partial" if readings["warnings"] else "ok"
+                except MeasurementCancelled:
+                    continue
+                except SnmpConnectionError:
+                    pass
+            result.update({
+                "measurements": readings,
+                "measurements_status": measurement_status,
+                "measurements_at": measurement_started_at,
+            })
         with sessions() as db:
             db.execute(
                 update(ManagedDevice)

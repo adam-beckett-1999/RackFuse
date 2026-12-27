@@ -56,6 +56,15 @@ th { color: var(--muted); font-weight: 600; }
 .account-form button { flex: 0 0 auto; }
 .polling-controls { display: grid; gap: 6px; min-width: 150px; }
 .polling-controls input { width: 80px; margin-left: 6px; }
+.polling-controls .measurements-checkbox { white-space: normal; max-width: 220px; }
+.polling-controls .measurements-checkbox input { width: auto; margin: 0 6px 0 0; }
+.measurement-card { padding: 20px; }
+.measurement-card h3 { margin: 0 0 8px; }
+.measurement-card p { color: var(--muted); font-size: 13px; }
+.measurement-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.measurement-grid div { padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
+.measurement-grid dt { color: var(--muted); font-size: 12px; }
+.measurement-grid dd { margin: 5px 0 0; font-weight: 600; }
 .device-form { align-items: flex-end; }
 .table-wrap td button { margin: 2px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); color: var(--text); cursor: pointer; }
 .table-wrap td button:hover { border-color: var(--accent); }

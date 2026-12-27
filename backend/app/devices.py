@@ -4,7 +4,7 @@ from ipaddress import ip_address
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -90,6 +90,27 @@ class DeviceUpdateRequest(BaseModel):
         return _validate_host(value) if value is not None else None
 
 
+class OutputLineResponse(BaseModel):
+    index: int
+    voltage_v: float | None
+    current_a: float | None
+    power_w: float | None
+    load_percent: float | None
+
+
+class MeasurementsResponse(BaseModel):
+    agent_uptime_ticks: int | None
+    battery_status: int | None
+    battery_minutes: int | None
+    battery_charge_percent: int | None
+    battery_voltage_v: float | None
+    battery_current_a: float | None
+    output_source: int | None
+    output_lines: list[OutputLineResponse]
+    output_truncated: bool
+    warnings: list[str]
+
+
 class DeviceResponse(BaseModel):
     id: int
     name: str
@@ -107,6 +128,10 @@ class DeviceResponse(BaseModel):
     polling_enabled: bool
     poll_interval_seconds: int
     last_check_source: str | None
+    measurements_enabled: bool
+    measurements_at: datetime | None
+    measurements_status: str | None
+    measurements: MeasurementsResponse | None
 
 
 class DiscoveryRequest(BaseModel):
@@ -142,6 +167,13 @@ class PollingRequest(BaseModel):
     enabled: bool
     interval_seconds: int = Field(default=60, ge=30, le=3600)
     confirmed: Literal[True]
+    measurements_enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_measurements(self):
+        if self.measurements_enabled and not self.enabled:
+            raise ValueError("Measurements require identity polling")
+        return self
 
 
 class ConnectionTestRequest(BaseModel):
@@ -205,6 +237,10 @@ def _response(device: ManagedDevice) -> DeviceResponse:
         polling_enabled=device.polling_enabled,
         poll_interval_seconds=device.poll_interval_seconds,
         last_check_source=device.last_check_source,
+        measurements_enabled=device.measurements_enabled,
+        measurements_at=device.measurements_at,
+        measurements_status=device.measurements_status,
+        measurements=MeasurementsResponse.model_validate(device.measurements) if device.measurements is not None else None,
     )
 
 
@@ -324,6 +360,10 @@ def update_device(
     device.sys_object_id = None
     device.last_check_source = None
     device.polling_enabled = False
+    device.measurements_enabled = False
+    device.measurements_at = None
+    device.measurements_status = None
+    device.measurements = None
     device.poll_revision += 1
     db.add(device)
     _record_event(db, device, admin, "device.update", "success", "Device settings updated; polling disabled")
@@ -358,6 +398,19 @@ def configure_polling(
             decrypt_community(device.community_encrypted)
         except DeviceSecretError as exc:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    measurements_enabled = (
+        (device.measurements_enabled if payload.measurements_enabled is None else payload.measurements_enabled)
+        if payload.enabled else False
+    )
+    if measurements_enabled != device.measurements_enabled:
+        device.measurements_at = None
+        device.measurements_status = None
+        device.measurements = None
+        _record_event(
+            db, device, admin, "device.measurements", "success",
+            f"Read-only standard measurements {'enabled' if measurements_enabled else 'disabled'}",
+        )
+    device.measurements_enabled = measurements_enabled
     device.polling_enabled = payload.enabled
     device.poll_interval_seconds = payload.interval_seconds
     device.poll_revision += 1

@@ -12,6 +12,7 @@ const device: ManagedDevice = {
   connection_status: 'connected', last_test_at: '2026-01-01T12:00:00Z',
   sys_description: 'Identity', sys_object_id: '1.2.3',
   apc_enterprise: false, polling_enabled: false, poll_interval_seconds: 60, last_check_source: 'manual',
+  measurements_enabled: false, measurements_at: null, measurements_status: null, measurements: null,
 }
 const retry = () => {}
 
@@ -23,7 +24,8 @@ describe('device overview', () => {
       { ...device, id: 3, name: 'Untested', connection_status: 'untested', last_test_at: null },
     ]} />)
 
-    expect(markup).toContain('These are not power readings.')
+    expect(markup).toContain('Readings are sampled')
+    expect(markup).toContain('Measurements disabled')
     expect(markup).toContain('3 saved devices')
     expect(markup).toContain('Successful checks</span><strong>1</strong>')
     expect(markup).toContain('Failed checks</span><strong>1</strong>')
@@ -35,6 +37,29 @@ describe('device overview', () => {
     expect(markup).toContain('Succeeded')
     expect(markup).toContain('Failed')
     expect(markup).toContain('Not tested')
+  })
+
+  it('distinguishes real zero, unsupported, stale and failed measurements', () => {
+    const markup = renderToStaticMarkup(<Dashboard isAdmin deviceStatus="ready" onRetry={retry} devices={[
+      { ...device, polling_enabled: true, measurements_enabled: true, measurements_status: 'ok',
+        measurements_at: '2020-01-01T12:00:00Z', measurements: {
+          agent_uptime_ticks: 12345, battery_status: 2, battery_minutes: null, battery_charge_percent: 0,
+          battery_voltage_v: 24.5, battery_current_a: -0.5, output_source: 5,
+          output_lines: [{ index: 7, voltage_v: 230, current_a: null, power_w: 101, load_percent: 150 }],
+          output_truncated: false, warnings: [],
+        } },
+      { ...device, id: 2, name: 'Failed poll', measurements_enabled: true,
+        measurements_status: 'failed', measurements_at: '2020-01-01T12:00:00Z' },
+      { ...device, id: 3, name: 'Pending', measurements_enabled: true },
+    ]} />)
+    expect(markup).toContain('123.45 s')
+    expect(markup).toContain('0 %')
+    expect(markup).toContain('Unavailable')
+    expect(markup).toContain('101 W')
+    expect(markup).toContain('150 %')
+    expect(markup).toContain('stale; polling may be delayed or stopped')
+    expect(markup).toContain('Measurement or identity request failed')
+    expect(markup).toContain('Waiting for the first measurement poll')
   })
 
   it('shows a useful empty state and no placeholder readings', () => {
