@@ -7,7 +7,7 @@ from pathlib import Path
 backend_path = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_path))
 
-from app.drivers.detection import detect_apc_device_type
+from app.drivers.detection import detect_apc_device_type  # noqa: E402
 
 
 def test_device_type_detection():
@@ -64,9 +64,8 @@ def test_device_type_detection():
     print(f"Results: {passed} passed, {failed} failed")
     print("="*70 + "\n")
     
-    return failed == 0
+    assert failed == 0
 
 
 if __name__ == "__main__":
-    success = test_device_type_detection()
-    sys.exit(0 if success else 1)
+    test_device_type_detection()

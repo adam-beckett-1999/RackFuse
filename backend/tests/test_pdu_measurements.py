@@ -1,11 +1,6 @@
 """Tests for APC Rack PDU 2G measurements (PowerNet MIB)."""
 
-import asyncio
-
 import pytest
-from pyasn1.type.univ import Integer, ObjectIdentifier
-from pysnmp.proto.rfc1902 import Integer32
-from pysnmp.proto.rfc1905 import EndOfMibView, NoSuchInstance, NoSuchObject
 
 from app.drivers import measurements
 
@@ -28,45 +23,6 @@ class MockDispatcher:
 async def test_pdu_2g_input_phase_metrics():
     """Test reading PDU 2G input phase voltage, current, power."""
     
-    responses = {
-        # Input phase 1 (Phase A): voltage, current, power
-        "1.3.6.1.4.1.318.1.1.26.8.3.2.1.2.1": (
-            (1, 3, 6, 1, 4, 1, 318, 1, 1, 26, 8, 3, 2, 1, 2, 1),
-            Integer32(240),  # 240V
-        ),
-        "1.3.6.1.4.1.318.1.1.26.8.3.2.1.3.1": (
-            (1, 3, 6, 1, 4, 1, 318, 1, 1, 26, 8, 3, 2, 1, 3, 1),
-            Integer32(50),  # 50A
-        ),
-        "1.3.6.1.4.1.318.1.1.26.8.3.2.1.4.1": (
-            (1, 3, 6, 1, 4, 1, 318, 1, 1, 26, 8, 3, 2, 1, 4, 1),
-            Integer32(12000),  # 12000W
-        ),
-        # Input phase 2 (Phase B)
-        "1.3.6.1.4.1.318.1.1.26.8.3.2.1.2.2": (
-            (1, 3, 6, 1, 4, 1, 318, 1, 1, 26, 8, 3, 2, 1, 2, 2),
-            Integer32(239),  # 239V
-        ),
-        "1.3.6.1.4.1.318.1.1.26.8.3.2.1.3.2": (
-            (1, 3, 6, 1, 4, 1, 318, 1, 1, 26, 8, 3, 2, 1, 3, 2),
-            Integer32(48),  # 48A
-        ),
-        "1.3.6.1.4.1.318.1.1.26.8.3.2.1.4.2": (
-            (1, 3, 6, 1, 4, 1, 318, 1, 1, 26, 8, 3, 2, 1, 4, 2),
-            Integer32(11500),  # 11500W
-        ),
-        # End of table marker
-        "1.3.6.1.4.1.318.1.1.26.8.3.2.1.2.3": (
-            (1, 3, 6, 1, 4, 1, 318, 1, 1, 26, 8, 3, 2, 1, 2, 999),
-            EndOfMibView(),
-        ),
-        # RFC 3418 uptime (required)
-        "1.3.6.1.2.1.1.3.0": (
-            (1, 3, 6, 1, 2, 1, 1, 3, 0),
-            Integer32(10000000),  # ~115 days
-        ),
-    }
-
     # Mock SNMP reading
     async def mock_read_measurements(host, port, version, community, kind, allowed):
         # Simulate the measurement reading logic
