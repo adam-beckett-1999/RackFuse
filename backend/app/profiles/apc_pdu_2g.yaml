@@ -1,0 +1,123 @@
+# APC Rack PDU 2G (AP84xx, AP86xx, AP88xx, AP89xx)
+# Metered and Switched Power Distribution Units
+# Source: APC PowerNet MIB 4.6.2
+
+device:
+  manufacturer: "APC"
+  device_family: "Rack PDU 2G"
+  models:
+    - "AP84xx"
+    - "AP86xx"
+    - "AP88xx"
+    - "AP89xx"
+  device_type: "pdu"
+  capabilities:
+    - "per_outlet_voltage"
+    - "per_outlet_current"
+    - "per_outlet_power"
+    - "per_phase_metrics"
+    - "energy_counters"
+
+# Device identification via sysObjectID
+# All PDU 2G devices use this OID prefix
+sys_object_id_prefix: "1.3.6.1.4.1.318.1.1.26.8.3"
+
+# SNMP MIB branches supported
+mib_branches:
+  identity: "1.3.6.1.4.1.318.1.1.26.8.3.1"
+  input_phase: "1.3.6.1.4.1.318.1.1.26.8.3.2.1"
+  outlets: "1.3.6.1.4.1.318.1.1.26.8.3.3.1"
+  energy: "1.3.6.1.4.1.318.1.1.26.8.3.4.1"
+
+# Scalar OIDs (single values)
+scalars:
+  # Identity
+  pdu_name: "1.3.6.1.4.1.318.1.1.26.8.3.1.1.0"
+  firmware_revision: "1.3.6.1.4.1.318.1.1.26.8.3.1.2.0"
+  serial_number: "1.3.6.1.4.1.318.1.1.26.8.3.1.3.0"
+  manufacture_date: "1.3.6.1.4.1.318.1.1.26.8.3.1.4.0"
+  hardware_revision: "1.3.6.1.4.1.318.1.1.26.8.3.1.5.0"
+
+# Input Phase Table (3 phases max: A, B, C)
+# OID: 1.3.6.1.4.1.318.1.1.26.8.3.2.1
+input_phase_columns:
+  index: 1          # Phase index (1=A, 2=B, 3=C)
+  voltage_v: 2      # Voltage in volts (integer)
+  current_a: 3      # Current in amps (integer)
+  power_w: 4        # Active power in watts
+  apparent_power_va: 5  # Apparent power in VA
+  power_factor: 6   # Power factor (0-100%)
+
+# Outlet Table (up to 24 outlets)
+# OID: 1.3.6.1.4.1.318.1.1.26.8.3.3.1
+outlet_columns:
+  index: 1          # Outlet number (1-24)
+  name: 2           # Outlet label
+  status: 3         # 1=on, 2=off, 3=pendingOn, 4=pendingOff
+  voltage_v: 4      # Voltage in volts
+  current_a: 5      # Current in amps
+  power_w: 6        # Active power in watts
+  apparent_power_va: 7  # Apparent power in VA
+  power_factor: 8   # Power factor (0-100%)
+  phase_voltage_v: 9    # Phase voltage
+
+# Outlet Energy Table (kWh counter)
+# OID: 1.3.6.1.4.1.318.1.1.26.8.3.4.1
+energy_columns:
+  index: 1          # Outlet number
+  energy_kwh_x100: 2    # Energy in kWh × 100 (divide by 100 for kWh)
+  reset_time: 3     # Relative time since counter reset
+
+# Standard SNMP system OIDs (RFC 3418)
+system:
+  uptime: "1.3.6.1.2.1.1.3.0"
+  sys_description: "1.3.6.1.2.1.1.1.0"
+  sys_object_id: "1.3.6.1.2.1.1.2.0"
+
+# Data type hints for unit conversions
+conversions:
+  voltage_v:
+    unit: "volts"
+    divisor: 1
+    range: [0, 300]  # Typical 100-240V range
+  
+  current_a:
+    unit: "amps"
+    divisor: 1
+    range: [0, 100]  # Typical 1-100A range
+  
+  power_w:
+    unit: "watts"
+    divisor: 1
+    range: [0, 30000]  # Typical 100-30000W range
+  
+  apparent_power_va:
+    unit: "volt-amps"
+    divisor: 1
+    range: [0, 30000]
+  
+  power_factor:
+    unit: "percent"
+    divisor: 1
+    range: [0, 100]
+  
+  energy_kwh:
+    unit: "kilowatt-hours"
+    divisor: 100  # Raw value is kWh × 100
+    range: [0, 999999999]
+
+# Testing notes
+testing:
+  supported_versions:
+    - "SNMPv1"
+    - "SNMPv2c"
+  typical_response_time_ms: 100
+  max_outlets_tested: 24
+  max_phases_tested: 3
+  verified_models: []  # To be populated by community testing
+
+# References
+references:
+  apc_powernet_mib: "https://www.se.com/us/en/download/document/APC_POWERNETMIB_EN/"
+  apc_faq: "https://www.se.com/us/en/faqs/FA156179/"
+  rfc_3418: "https://www.rfc-editor.org/rfc/rfc3418"
