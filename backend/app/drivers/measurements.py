@@ -1,4 +1,4 @@
-"""Bounded, read-only RFC 3418 and RFC 1628 measurements."""
+"""Bounded, read-only RFC 3418, RFC 1628, and APC PowerNet measurements."""
 
 import asyncio
 from collections.abc import Callable
@@ -13,7 +13,10 @@ from app.drivers.snmp import SnmpConnectionError, create_target
 
 UPTIME = "1.3.6.1.2.1.1.3.0"
 UPS = "1.3.6.1.2.1.33.1"
+PDU_2G_INPUT = "1.3.6.1.4.1.318.1.1.26.8.3.2.1"
+PDU_2G_OUTLETS = "1.3.6.1.4.1.318.1.1.26.8.3.3.1"
 MAX_OUTPUT_LINES = 8
+MAX_PDU_OUTLETS = 24
 MISSING = (NoSuchObject, NoSuchInstance, EndOfMibView)
 
 
@@ -142,6 +145,75 @@ async def read_measurements(
                 line[key] = value / divisor if value is not None and divisor != 1 else value
                 previous = oid
         readings["output_lines"] = [lines[index] for index in sorted(lines)]
+        
+        # Read PDU 2G input phase metrics if device supports it
+        if kind == "pdu":
+            readings.update({
+                "pdu_input_phases": [],
+                "pdu_input_truncated": False,
+                "pdu_outlets": [],
+                "pdu_outlets_truncated": False,
+            })
+            
+            # Read input phases (voltage, current, power per phase)
+            phases: dict[int, dict[str, int | float | None]] = {}
+            for key, column, maximum, divisor in (
+                ("voltage_v", 2, 2147483647, 1),
+                ("current_a", 3, 2147483647, 1),
+                ("power_w", 4, 2147483647, 1),
+            ):
+                prefix = tuple(int(part) for part in f"{PDU_2G_INPUT}.{column}".split("."))
+                previous = prefix
+                for count in range(4):  # Max 3 phases (A, B, C) + 1 safety margin
+                    response = await request(".".join(map(str, previous)), next_value=True)
+                    if response is None:
+                        break
+                    oid, raw = response
+                    if oid[:len(prefix)] != prefix:
+                        break
+                    if len(oid) != len(prefix) + 1 or oid <= previous or oid[-1] < 1:
+                        warnings.append(f"Invalid PDU input {key.replace('_', ' ')} index")
+                        break
+                    index = oid[-1]
+                    phase = phases.setdefault(index, {
+                        "index": index, "voltage_v": None, "current_a": None, "power_w": None,
+                    })
+                    value = number(raw, f"PDU input {key.replace('_', ' ')}", 0, maximum)
+                    phase[key] = value / divisor if value is not None and divisor != 1 else value
+                    previous = oid
+            readings["pdu_input_phases"] = [phases[idx] for idx in sorted(phases)]
+            
+            # Read outlets (voltage, current, power per outlet)
+            outlets: dict[int, dict[str, int | float | None]] = {}
+            for key, column, maximum, divisor in (
+                ("voltage_v", 4, 2147483647, 1),
+                ("current_a", 5, 2147483647, 1),
+                ("power_w", 6, 2147483647, 1),
+            ):
+                prefix = tuple(int(part) for part in f"{PDU_2G_OUTLETS}.{column}".split("."))
+                previous = prefix
+                for count in range(MAX_PDU_OUTLETS + 1):
+                    response = await request(".".join(map(str, previous)), next_value=True)
+                    if response is None:
+                        break
+                    oid, raw = response
+                    if oid[:len(prefix)] != prefix:
+                        break
+                    if len(oid) != len(prefix) + 1 or oid <= previous or oid[-1] < 1:
+                        warnings.append(f"Invalid PDU outlet {key.replace('_', ' ')} index")
+                        break
+                    if count == MAX_PDU_OUTLETS:
+                        readings["pdu_outlets_truncated"] = True
+                        break
+                    index = oid[-1]
+                    outlet = outlets.setdefault(index, {
+                        "index": index, "voltage_v": None, "current_a": None, "power_w": None,
+                    })
+                    value = number(raw, f"PDU outlet {key.replace('_', ' ')}", 0, maximum)
+                    outlet[key] = value / divisor if value is not None and divisor != 1 else value
+                    previous = oid
+            readings["pdu_outlets"] = [outlets[idx] for idx in sorted(outlets)]
+        
         return readings
     finally:
         dispatcher.close()
